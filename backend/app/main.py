@@ -41,6 +41,8 @@ async def lifespan(_: FastAPI):
         get_engine()
     except DB_ERRORS as e:
         log.error(db_problem(e))
+    except Exception:  # pages and /api/health should still work, to show what is wrong
+        log.exception("Setting up the database failed")
     stop = reminders.start()
     yield
     stop.set()
@@ -69,7 +71,16 @@ for _error in DB_ERRORS:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    """Whether the site has what it needs. Public, so it never shows addresses or keys."""
+    try:
+        with get_engine().connect():
+            database = "ready"
+    except DatabaseNotConfigured as e:
+        database = str(e)
+    except Exception as e:
+        log.error("Database check failed: %s", type(e).__name__)
+        database = "cannot be reached"
+    return {"ok": database == "ready", "database": database, "gemini": "ready" if gemini.ready() else gemini.NO_KEY}
 
 
 @app.post("/api/extract")
@@ -101,5 +112,6 @@ def extract(user: CurrentUser, db: Db, file: UploadFile = File(...)):
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")  # not known to Windows
 
-# Serve the static frontend at / (mounted last so /api routes win).
-app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+# Serve the static frontend at / (mounted last so /api routes win). Vercel serves these files itself,
+# so a missing folder there must not stop the server.
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")

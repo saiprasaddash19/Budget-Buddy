@@ -18,6 +18,11 @@ def set_time_zone() -> None:
         time.tzset()
 
 
+def setting(name: str) -> str:
+    """An environment variable without what is easily pasted along with it on Vercel: quotes, spaces or its own name."""
+    return os.getenv(name, "").strip().removeprefix(name + "=").strip().strip("\"'").strip()
+
+
 def client_ip(request: Request) -> str:
     """The visitor's address. Vercel sets this header itself, so it can be trusted there but nowhere else."""
     if ON_VERCEL and request.headers.get("x-real-ip"):

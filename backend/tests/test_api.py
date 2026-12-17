@@ -686,3 +686,21 @@ def test_backup():
     rest = json.loads(z.read("everything else.json"))
     assert rest["bills"][0]["name"] == "Rent" and rest["goals"][0]["name"] == "Trip" and rest["budgets"]["cat_limits"] == {"Food": 900}
     assert TestClient(main.app).get("/api/backup").status_code == 401
+
+
+@pytest.mark.parametrize("url,says", [
+    ('"sqlite://"', "ready"), ("DATABASE_URL='sqlite://' ", "ready"), ("", "not set"), ("my secret text", "not a database address"),
+    ("postgresql://u:secret@localhost:port/x", "not a database address"), ("postgresql://u:secret@localhost:1/x", "cannot be reached")])
+def test_starts_with_any_settings(monkeypatch, tmp_path, url, says):
+    """As on Vercel: wrong settings or no frontend folder must not stop the server."""
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(db, "ENV_FILE", tmp_path / "none")
+    db.get_engine.cache_clear()
+    try:
+        with TestClient(main.app) as c:
+            r = c.get("/api/health")
+            assert r.status_code == 200 and says in r.json()["database"] and "secret" not in r.text
+            assert r.json()["ok"] == (says == "ready")
+            assert c.get("/api/me").status_code == (401 if says == "ready" else 503)
+    finally:
+        db.get_engine.cache_clear()

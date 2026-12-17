@@ -21,6 +21,7 @@ from google import genai
 from google.genai._interactions import APIConnectionError, APIError, APIStatusError, APITimeoutError
 
 from .db import ENV_FILE
+from .hosting import setting
 
 # From most capable to fastest. The chat starts with the first; reading a bill starts with the last,
 # which read all the sample bills correctly in about 2 seconds each.
@@ -45,7 +46,7 @@ class TooSlow(GeminiError):
 
 
 def _key() -> str:
-    key = os.getenv("GEMINI_API_KEY", "").strip()
+    key = setting("GEMINI_API_KEY")
     return "" if key.startswith("your-") else key  # the line from .env.example, not filled in
 
 

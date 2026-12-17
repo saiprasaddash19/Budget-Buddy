@@ -14,8 +14,11 @@ import psycopg
 from dotenv import load_dotenv
 from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text
 from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 from sqlalchemy.schema import CreateColumn
+
+from .hosting import setting
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -283,10 +286,13 @@ def prepare(engine: Engine) -> None:
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     load_dotenv(ENV_FILE)  # read here, so a running server notices setup_db without a restart
-    url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")  # the second is filled in by Supabase's Vercel integration
+    url = setting("DATABASE_URL") or setting("POSTGRES_URL")  # the second is filled in by Supabase's Vercel integration
     if not url:
         raise DatabaseNotConfigured("DATABASE_URL is not set. Run: python -m scripts.setup_db")
-    engine = connect(url.strip())
+    try:
+        engine = connect(url)
+    except (ArgumentError, ValueError):  # the original message could show the password
+        raise DatabaseNotConfigured("DATABASE_URL is not a database address. It should start with postgresql://") from None
     prepare(engine)  # only cached if this succeeds, so the app recovers once the database is back
     return engine
 
