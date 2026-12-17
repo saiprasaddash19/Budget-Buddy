@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -704,3 +705,12 @@ def test_starts_with_any_settings(monkeypatch, tmp_path, url, says):
             assert c.get("/api/me").status_code == (401 if says == "ready" else 503)
     finally:
         db.get_engine.cache_clear()
+
+
+def test_without_the_frontend_folder(tmp_path):
+    """Vercel serves the pages itself and leaves the folder out of the server."""
+    shutil.copytree(Path(main.__file__).parent, tmp_path / "backend" / "app")
+    code = ("from fastapi.testclient import TestClient; from app import main; c = TestClient(main.app); "
+            "print(c.get('/.env').status_code, c.get('/').status_code, c.get('/api/me').status_code)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path / "backend", capture_output=True, text=True)
+    assert out.stdout.split() == ["404", "404", "401"], out.stderr
