@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "receipt-desk": {
+      "command": "backend/.venv/Scripts/python.exe",
+      "args": ["-m", "app.mcp_server"],
+      "env": { "PYTHONPATH": "backend" }
+    }
+  }
+}
