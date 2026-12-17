@@ -178,7 +178,7 @@ function shrink(file){
     im.src = url;
   });
 }
-const MAX_PDF = 5 * 1024 * 1024; // same as MAX_BYTES in receipts.py
+const MAX_PDF = 3 * 1024 * 1024; // same as MAX_BYTES in receipts.py
 function readPdf(file){
   const blob = new Blob([file], { type: 'application/pdf' });
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ blob, url: r.result }); r.onerror = rej; r.readAsDataURL(blob) });
@@ -200,7 +200,7 @@ async function addFiles(files){
     toast('Reading ' + (++n) + ' of ' + files.length + '…');
     const pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
     if (!pdf && !f.type.startsWith('image/')) { skipped.push(f.name + ' is not a photo or PDF.'); continue }
-    if (pdf && f.size > MAX_PDF) { skipped.push(f.name + ' is larger than 5 MB.'); continue }
+    if (pdf && f.size > MAX_PDF) { skipped.push(f.name + ' is larger than 3 MB.'); continue }
     let p;
     try { p = await (pdf ? readPdf(f) : shrink(f)) } catch(e){ skipped.push('Could not open ' + f.name + '.'); continue }
     it.img = p.url;

@@ -47,7 +47,7 @@ def _out(b: Bill) -> dict:
 
 def _own(db: Session, user: User, bill_id: int, lock: bool = False) -> Bill:
     q = select(Bill).where(Bill.id == bill_id, Bill.user_id.in_(shared_ids(user)))
-    b = db.scalar(q.with_for_update() if lock else q)
+    b = db.scalar(q.with_for_update(of=Bill) if lock else q)
     if not b:
         raise HTTPException(404, "Bill not found.")
     return b

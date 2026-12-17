@@ -152,7 +152,7 @@ def test_chat_limits(ai, monkeypatch):
     c, _ = account()
     assert c.post("/api/chat", data={"text": " "}).status_code == 422
     assert c.post("/api/chat", files=[("files", ("a.jpg", b"<html>", "image/jpeg"))]).status_code == 415
-    lock = assistant._lock(c.get("/api/account").json()["id"])
+    lock = assistant._Lock(c.get("/api/account").json()["id"])
     assert c.post("/api/chat", data={"text": "hi"}).status_code == 409 and c.delete("/api/chat").status_code == 409
     lock.release()
     monkeypatch.setattr(assistant, "MAX_CHAT_BYTES", 10)

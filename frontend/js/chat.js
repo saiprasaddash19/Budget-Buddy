@@ -1,6 +1,7 @@
 // The chat with Buddy. Uses the helpers in app.js; the server side is backend/app/assistant.py.
 
 const MAX_CHAT_FILES = 10; // same as MAX_FILES in assistant.py
+const MAX_SENT = 4 * 1024 * 1024; // all files of one message, because Vercel takes 4.5 MB at a time
 let chatFiles = [], chatLoaded = false, answering = false;
 const log = $('#cLog');
 
@@ -118,8 +119,8 @@ async function addChatFiles(list){
   for (const f of list) {
     const pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
     if (chatFiles.length >= MAX_CHAT_FILES) { bad.push('Send up to ' + MAX_CHAT_FILES + ' files at a time.'); break }
-    if (pdf && f.size > MAX_PDF) { bad.push(f.name + ' is larger than 5 MB.'); continue }
-    try { const p = await (pdf ? readPdf(f) : shrink(f)); chatFiles.push({ name: f.name, pdf, blob: p.blob, url: p.url }) }
+    if (pdf && f.size > MAX_PDF) { bad.push(f.name + ' is larger than 3 MB.'); continue }
+    try { const p = await (pdf ? readPdf(f) : shrink(f)); if (chatFiles.reduce((a, x) => a + x.blob.size, p.blob.size) > MAX_SENT) { bad.push('These files are too large to send together. Send ' + f.name + ' in the next message.'); continue } chatFiles.push({ name: f.name, pdf, blob: p.blob, url: p.url }) }
     catch(e){ bad.push('Could not open ' + f.name + '.') }
   }
   drawFiles(); $('#cText').focus();

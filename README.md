@@ -9,7 +9,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - **Suggested budgets** worked out from your past spending
 - **Repeating payments** are spotted and can be added as monthly bills
 - Details that were hard to read are highlighted when you check a receipt
-- Accounts, receipts, photos and budgets stored in MySQL
+- Accounts, receipts, photos and budgets stored in Supabase (Postgres)
 - Scan with the camera, upload photos or PDF bills, drag and drop, or add manually
 - Notes and tags on receipts, and the single items on each bill
 - Several currencies, added up with exchange rates you set
@@ -41,6 +41,7 @@ bill-to-receipt-organizer/
 │   ├── app/
 │   │   ├── main.py       App setup, /api/extract, serves the frontend
 │   │   ├── db.py         Database tables and connection
+│   │   ├── hosting.py    What is different on Vercel
 │   │   ├── auth.py       Accounts, sign-in limits and password reset
 │   │   ├── account.py    Account settings and shared households
 │   │   ├── mail.py       Sends email over SMTP
@@ -56,7 +57,7 @@ bill-to-receipt-organizer/
 │   │   ├── mcp_server.py Optional connection for other AI apps
 │   │   └── extract.py    Reading a bill: prompt and output validation
 │   ├── scripts/
-│   │   ├── setup_db.py         Creates the MySQL database and app user
+│   │   ├── setup_db.py         Connects the app to your Supabase database
 │   │   ├── seed.py             Loads the sample receipts into a demo account
 │   │   ├── make_samples.py     Redraws the sample receipts with current dates
 │   │   └── extract_folder.py   Folder of images -> CSV (version 1 mode)
@@ -73,12 +74,14 @@ bill-to-receipt-organizer/
 │   ├── manifest.webmanifest
 │   └── icons/
 ├── .mcp.json             Starts mcp_server.py for an AI app
+├── vercel.json           Settings for Vercel, with pyproject.toml
+├── pyproject.toml
 └── README.md
 ```
 
 ## Setup (Windows, PowerShell)
 
-You need Python 3.10 or newer, a running MySQL 8 or newer server, and a free Google Gemini key from https://aistudio.google.com/apikey (only for reading photos and for Buddy; everything else works without it).
+You need Python 3.10 or newer, a free [Supabase](https://supabase.com) project for the database, and a free Google Gemini key from https://aistudio.google.com/apikey (only for reading photos and for Buddy; everything else works without it).
 
 ```powershell
 cd backend
@@ -86,14 +89,16 @@ python -m venv .venv
 Set-ExecutionPolicy -Scope Process Bypass    # this window only; Windows blocks the next line by default
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m scripts.setup_db    # asks for your MySQL root password, creates the database and .env
+python -m scripts.setup_db    # asks for your Supabase connection string and writes .env
 python -m scripts.seed        # optional: sample receipts in a demo account
 notepad .env                  # paste your GEMINI_API_KEY
 ```
 
 On macOS / Linux use `source .venv/bin/activate`.
 
-`setup_db` uses the root password once and does not save it. It creates the database `receipt_desk` and a MySQL user `receipt_app` that can only reach that database, and writes the connection to `.env` as `DATABASE_URL`. The app creates its tables on first start.
+In Supabase, create a project (the Mumbai region is nearest to India) and keep its database password. Then click **Connect** and copy the **Transaction pooler** string; that is what `setup_db` asks for. The tables are created for you and closed to Supabase's own public API.
+
+If you used an older version with MySQL, `setup_db` also copies your accounts and receipts to Supabase. It needs `pip install pymysql cryptography` for that, leaves MySQL as it is, and skips the demo account.
 
 ## Sample data
 
@@ -109,7 +114,7 @@ python -m scripts.seed
 
 ## Buddy, the chatbot
 
-Click "Ask Buddy" at the bottom right. Add photos or PDFs (up to 10 at a time, 5 MB each) or type a question. It needs a Google Gemini key in `backend/.env`:
+Click "Ask Buddy" at the bottom right. Add photos or PDFs (up to 10 at a time, 3 MB each) or type a question. It needs a Google Gemini key in `backend/.env`:
 
 ```
 GEMINI_API_KEY=your-key-here
@@ -129,7 +134,7 @@ AI apps on your computer that support MCP can also work with your receipts throu
 MCP_USER=you@example.com
 ```
 
-Then open the project folder in the AI app, approve the `budget-buddy` server when asked, and say for example "Scan every bill in C:\Users\me\Pictures\bills into Budget Buddy". MySQL has to be running; the website does not. On macOS or Linux, change the command in `.mcp.json` to `backend/.venv/bin/python`.
+Then open the project folder in the AI app, approve the `budget-buddy` server when asked, and say for example "Scan every bill in C:\Users\me\Pictures\bills into Budget Buddy". The website does not have to be running. On macOS or Linux, change the command in `.mcp.json` to `backend/.venv/bin/python`.
 
 **From a desktop app.** Add this to its MCP settings, with your own path, and restart it:
 
@@ -171,7 +176,37 @@ Password reset and bill reminders need a mail account. In `backend/.env`, fill i
 
 Until then no email is sent. Password reset links are printed in the server window instead, which is fine on your own computer. Reminders are sent from 8 in the morning while the server is running, to people who turned them on in their account page (the button with their name).
 
-## Before putting it online
+## Put it online with Vercel
+
+You need three free accounts: GitHub (with this repository), [Supabase](https://supabase.com) for the database, and [Vercel](https://vercel.com) for the website.
+
+1. **Database.** Set up Supabase as described under Setup. `DATABASE_URL` in `backend/.env` is then the address you need below.
+2. **Website.** At https://vercel.com/new, sign in with GitHub and import this repository. Leave the root directory and all build settings as they are.
+3. Open **Environment Variables** and add these before you deploy:
+
+   | Name | Value |
+   | --- | --- |
+   | `DATABASE_URL` | the same value as in `backend/.env` |
+   | `GEMINI_API_KEY` | your Gemini key |
+   | `CRON_SECRET` | any long random text; only needed for reminder emails |
+
+4. Press **Deploy**. The tables are created when the site is first used. After that, every push to GitHub updates the site.
+
+If the site says that the database is not available, check `DATABASE_URL` and redeploy; the reason is in the project's logs on Vercel.
+
+Good to know:
+
+- The site on your own computer and the one online use the same database, so they show the same accounts and receipts.
+- Supabase's free plan holds 500 MB, which is mostly photos, and pauses a project that is hardly used for a week. It emails you first, and you can wake it up in its dashboard.
+- Don't load the sample data, because everyone can read the demo password.
+- Passwords can only be reset once email is set up: add the `SMTP_` settings from `.env.example` as environment variables too. Until then the reset link only appears in the logs on Vercel.
+- Bill reminders go out once a day, at about 8:30 in the morning in India. Days and months follow Indian time; set `TIME_ZONE` to change that, for example `UTC0`.
+- If you close the page while Buddy is working, the rest of that answer may be lost.
+- Everyone shares your Gemini key and its free limit. A bill or message counts towards it no matter who sends it.
+- Vercel's free plan is for personal, non-commercial sites.
+- If your database is not in Mumbai, change `regions` in `vercel.json` to the nearest one.
+
+## Before putting it online elsewhere
 
 - Remove the demo account and set up email, so reset links are not written to the log.
 - Serve it over HTTPS, set `PUBLIC_URL`, and run without `--reload`.
@@ -202,8 +237,8 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Tests use a temporary SQLite file. Set `TEST_DATABASE_URL` to run them against a MySQL test database.
+Tests use a temporary SQLite file. Set `TEST_DATABASE_URL` to run them against a Postgres test database.
 
 ## Privacy
 
-Accounts, receipts and photos are stored in your own MySQL database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to Google Gemini, and so are your messages to Buddy with the receipts, income, bills, budgets and goals it looks up to answer. With a free key, Google may use what it is sent to improve its products; with a paid key it doesn't (see https://ai.google.dev/gemini-api/terms). The chat and its files stay in your database until you start a new chat. Back up the `receipt_desk` database regularly (for example with `mysqldump`).
+Accounts, receipts and photos are stored in your Supabase database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to Google Gemini, and so are your messages to Buddy with the receipts, income, bills, budgets and goals it looks up to answer. With a free key, Google may use what it is sent to improve its products; with a paid key it doesn't (see https://ai.google.dev/gemini-api/terms). The chat and its files stay in your database until you start a new chat. Export your receipts to CSV now and then as a backup.

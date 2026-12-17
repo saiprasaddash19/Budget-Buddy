@@ -1,4 +1,4 @@
-"""Database models and connection. MySQL in normal use; any SQLAlchemy URL works.
+"""Database models and connection. Postgres on Supabase; the tests use SQLite.
 
 DATABASE_URL comes from backend/.env, which `python -m scripts.setup_db` writes.
 Tables and any missing columns are created on first use.
@@ -10,9 +10,10 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+import psycopg
 from dotenv import load_dotenv
-from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, inspect, select, text
-from sqlalchemy.dialects import mysql
+from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text
+from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 from sqlalchemy.schema import CreateColumn
 
@@ -24,7 +25,7 @@ class DatabaseNotConfigured(Exception):
 
 
 def utcnow() -> dt.datetime:
-    """Naive UTC, because MySQL DATETIME has no time zone."""
+    """Naive UTC, because the columns hold no time zone."""
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
@@ -35,20 +36,18 @@ class Base(DeclarativeBase):
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
-    # Binary collation: MySQL's default would treat "josé@" and "jose@" as the same address.
-    email: Mapped[str] = mapped_column(
-        String(255).with_variant(mysql.VARCHAR(255, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"), unique=True
-    )
+    email: Mapped[str] = mapped_column(String(255), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str] = mapped_column(String(255))
     remind_when: Mapped[str] = mapped_column(String(10), default="new")
     remind_last: Mapped[str] = mapped_column(String(40), default="")
-    email_reminders: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    email_reminders: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Totals, budgets, bills and goals are in this currency.
     currency: Mapped[str] = mapped_column(String(8), default="₹", server_default="₹")
     rates: Mapped[str | None] = mapped_column(String(1000))  # JSON: what one unit of another currency is worth
     # Id of the household's owner, also set on the owner. Empty when not sharing. See account.py.
     household_id: Mapped[int | None]
+    busy_until: Mapped[dt.datetime | None]  # set while Buddy is answering; see _Lock in assistant.py
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
 
 
@@ -96,15 +95,13 @@ class Receipt(Base):
     confidence: Mapped[float] = mapped_column(default=0.0)
     reviewed: Mapped[bool] = mapped_column(default=False)
     note: Mapped[str] = mapped_column(String(1000), default="", server_default="")
-    items: Mapped[str | None] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON list of lines
+    items: Mapped[str | None] = mapped_column(Text)  # JSON list of lines
     tags: Mapped[str] = mapped_column(String(400), default="", server_default="")  # comma-separated
     unsure: Mapped[str] = mapped_column(String(60), default="", server_default="")  # fields that were hard to read, comma-separated
     deleted_at: Mapped[dt.datetime | None]  # set while the receipt is in the trash
     image_type: Mapped[str | None] = mapped_column(String(20))
-    # Deferred so listing receipts never pulls the photos. MySQL's plain BLOB stops at 64 KB.
-    image: Mapped[bytes | None] = mapped_column(
-        LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), deferred=True
-    )
+    # Deferred so listing receipts never pulls the photos.
+    image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
 
 
@@ -189,8 +186,8 @@ class ChatMessage(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(10))
-    content: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON list of steps, as sent to Gemini
-    shown: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON, as shown on the page
+    content: Mapped[str] = mapped_column(Text)  # JSON list of steps, as sent to Gemini
+    shown: Mapped[str] = mapped_column(Text)  # JSON, as shown on the page
 
 
 class ChatFile(Base):
@@ -200,7 +197,7 @@ class ChatFile(Base):
     name: Mapped[str] = mapped_column(String(200))
     media_type: Mapped[str] = mapped_column(String(20))
     size: Mapped[int]
-    data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), deferred=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
 
 def shared_ids(user: User):
@@ -222,19 +219,73 @@ def add_missing_columns(engine) -> None:
                     c.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {CreateColumn(col).compile(dialect=engine.dialect)}"))
 
 
-@lru_cache(maxsize=1)
-def get_engine():
-    load_dotenv(ENV_FILE)  # read here, so a running server notices setup_db without a restart
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise DatabaseNotConfigured("DATABASE_URL is not set. Run: python -m scripts.setup_db")
-    args = {"connect_timeout": 5} if url.startswith("mysql") else {}
-    engine = create_engine(url, pool_pre_ping=True, pool_recycle=3600, connect_args=args)
-    if engine.dialect.name == "sqlite":  # used by the tests; ignores foreign keys unless told otherwise
+def lock_tables(engine) -> None:
+    """Supabase offers the tables to the internet through an API of its own. This shuts everyone
+    out of it. The app isn't affected, because it connects as the owner of the tables."""
+    with engine.begin() as c:
+        still_open = set(c.scalars(text("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND NOT relrowsecurity")))
+        roles = list(c.scalars(text("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")))
+        for table in still_open & set(Base.metadata.tables):
+            c.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+            for role in roles:
+                c.execute(text(f"REVOKE ALL ON TABLE {table} FROM {role}"))
+
+
+class _Cursor(psycopg.Cursor):
+    """Sends many rows one by one. psycopg would use a pipeline, which Supabase's pooler can't handle."""
+
+    _many: int | None = None
+
+    def execute(self, *args, **kw):
+        self._many = None
+        return super().execute(*args, **kw)
+
+    def executemany(self, query, params_seq, *, returning=False):
+        done = 0
+        for params in params_seq:
+            self.execute(query, params)
+            done += self.rowcount
+        self._many = done
+
+    @property
+    def rowcount(self) -> int:
+        return super().rowcount if self._many is None else self._many
+
+
+def connect(url: str | URL) -> Engine:
+    """An engine for an address as Supabase shows it. Doesn't connect yet."""
+    u, args = make_url(url), {}
+    if u.drivername.split("+")[0] in ("postgres", "postgresql"):
+        # The query part is dropped, because Vercel's integration adds settings only other libraries know.
+        u = u.set(drivername="postgresql+psycopg", query={})
+        # Supabase's pooler for servers such as Vercel can't handle prepared statements.
+        args = {"connect_timeout": 10, "prepare_threshold": None, "cursor_factory": _Cursor}
+        if u.host not in ("localhost", "127.0.0.1"):
+            args["sslmode"] = "require"
+    if u.drivername.startswith("sqlite"):  # used by the tests; ignores foreign keys unless told otherwise
+        engine = create_engine(u)
         event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
-    # Only cached if this succeeds, so the app recovers once MySQL comes up.
+        return engine
+    # Few connections, because every copy of the server on Vercel has its own.
+    return create_engine(u, pool_size=3, max_overflow=7, pool_pre_ping=True, pool_recycle=280, connect_args=args)
+
+
+def prepare(engine: Engine) -> None:
+    """Create or update the tables."""
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
+    if engine.dialect.name == "postgresql":
+        lock_tables(engine)
+
+
+@lru_cache(maxsize=1)
+def get_engine() -> Engine:
+    load_dotenv(ENV_FILE)  # read here, so a running server notices setup_db without a restart
+    url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")  # the second is filled in by Supabase's Vercel integration
+    if not url:
+        raise DatabaseNotConfigured("DATABASE_URL is not set. Run: python -m scripts.setup_db")
+    engine = connect(url.strip())
+    prepare(engine)  # only cached if this succeeds, so the app recovers once the database is back
     return engine
 
 

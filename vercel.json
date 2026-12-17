@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
+  "functions": {
+    "backend/app/main.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{backend/tests/**,backend/samples/**,backend/scripts/**}"
+    }
+  },
+  "crons": [{ "path": "/api/cron/reminders", "schedule": "0 3 * * *" }]
+}

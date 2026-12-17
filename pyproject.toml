@@ -1,0 +1,18 @@
+# Only for Vercel: where the app is and what it needs. On your own computer use
+# backend/requirements.txt, and keep the two lists the same (Vercel needs no uvicorn or mcp).
+[project]
+name = "budget-buddy"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "google-genai>=3.11.1,<4",
+    "fastapi>=0.168.0",
+    "python-multipart>=0.0.34",
+    "python-dotenv>=1.2.0",
+    "sqlalchemy>=2.1.0",
+    "psycopg[binary]>=3.3.0",
+    "argon2-cffi>=25.1.0",
+]
+
+[tool.vercel]
+entrypoint = "backend.app.main:app"

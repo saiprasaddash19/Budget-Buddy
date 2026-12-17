@@ -18,15 +18,17 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlalchemy.exc import InterfaceError, OperationalError  # noqa: E402
 
-from . import account, assistant, auth, bills, gemini, goals, month, receipts, reminders  # noqa: E402
-from .auth import CurrentUser, Db  # noqa: E402
+from . import account, assistant, auth, bills, gemini, goals, hosting, month, receipts, reminders  # noqa: E402
+from .auth import WINDOW_MINUTES, CurrentUser, Db, _count, _record  # noqa: E402
 from .db import DatabaseNotConfigured, get_engine  # noqa: E402
 from .extract import ExtractionError, extract_receipt  # noqa: E402
 from .receipts import ALLOWED_TYPES, MAX_BYTES, check_file  # noqa: E402
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 DB_ERRORS = (DatabaseNotConfigured, OperationalError, InterfaceError)
+READ_LIMIT = 60  # bills per user in WINDOW_MINUTES, since everyone shares the same Gemini limit
 log = logging.getLogger("uvicorn.error")
+hosting.set_time_zone()
 
 
 def db_problem(e: Exception) -> str:
@@ -52,6 +54,7 @@ app.include_router(bills.router)
 app.include_router(goals.router)
 app.include_router(month.router)
 app.include_router(assistant.router)
+app.include_router(reminders.router)
 
 
 async def db_unavailable(_, e: Exception):
@@ -77,6 +80,9 @@ def extract(user: CurrentUser, db: Db, file: UploadFile = File(...)):
     check_file(media_type, data)
     if not gemini.ready():
         raise HTTPException(503, gemini.NO_KEY)
+    if _count(db, f"read {user.id}") >= READ_LIMIT:
+        raise HTTPException(429, f"That is a lot of bills. Wait {WINDOW_MINUTES} minutes, then go on.")
+    _record(db, f"read {user.id}")
     home = user.currency
     db.close()  # gives the connection back while Gemini reads
     try:

@@ -1,20 +1,29 @@
-"""Emails about monthly bills: one when a bill is nearly due and one if it becomes overdue."""
+"""Emails about monthly bills: one when a bill is nearly due and one if it becomes overdue.
+
+A background thread checks for them. On Vercel, where threads don't go on between requests, the
+daily job in vercel.json calls /api/cron/reminders instead."""
 
 import calendar
 import datetime as dt
 import logging
+import os
+import secrets
 import threading
+from typing import Annotated
 
+from fastapi import APIRouter, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import mail
 from .db import Bill, User, get_engine
+from .hosting import ON_VERCEL
 
 SOON_DAYS = 3  # same as urgent() in app.js
 FIRST_HOUR = 8  # nothing is sent before 8 in the morning, server time
 CHECK_SECONDS = 30 * 60
 log = logging.getLogger("uvicorn.error")
+router = APIRouter(prefix="/api")
 
 
 def stage(b: Bill, today: dt.date) -> tuple[str, str] | None:
@@ -79,5 +88,19 @@ _loop.started = False
 def start() -> threading.Event:
     """Run in the background until the returned event is set."""
     stop = threading.Event()
+    if ON_VERCEL:
+        return stop
     threading.Thread(target=_loop, args=(stop,), daemon=True, name="bill-reminders").start()
     return stop
+
+
+@router.get("/cron/reminders")
+def cron(authorization: Annotated[str, Header()] = ""):
+    """Vercel sends CRON_SECRET with its daily call. Without that setting nobody can use this."""
+    secret = os.getenv("CRON_SECRET", "")
+    if not secret or not secrets.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401, "Not allowed.")
+    if not mail.configured():
+        return {"sent": 0}
+    with Session(get_engine()) as db:
+        return {"sent": send_due(db, dt.date.today())}

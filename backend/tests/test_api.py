@@ -1,10 +1,14 @@
-"""API tests. SQLite by default; set TEST_DATABASE_URL to run them against MySQL."""
+"""API tests. SQLite by default; set TEST_DATABASE_URL to run them against Postgres."""
 
 import base64
 import datetime as dt
+import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
+import tomllib
 import uuid
 from pathlib import Path
 
@@ -15,13 +19,14 @@ os.environ["GEMINI_API_KEY"] = "test"  # nor at the real Gemini
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine, delete, inspect, select, text  # noqa: E402
+from sqlalchemy import create_engine, delete, event, inspect, select, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app import auth, db, mail, main, month, reminders  # noqa: E402
 from app.extract import clean  # noqa: E402
+from scripts import setup_db  # noqa: E402
 
-PHOTO = b"\xff\xd8" + bytes(200_000)  # bigger than MySQL's 64 KB BLOB
+PHOTO = b"\xff\xd8" + bytes(200_000)
 BILL = {"date": "2026-12-09", "vendor": "Café ☕", "total": 1533.0, "tax": 73.01, "currency": "₹",
         "category": "Food", "payment": "UPI", "confidence": 0.9, "reviewed": False,
         "note": "Team lunch", "tags": ["office", "Claim back"],
@@ -265,6 +270,73 @@ def test_owner_leaving_ends_the_household():
     assert len(a.post("/api/household/leave").json()["members"]) == 1
     assert len(b.get("/api/account").json()["members"]) == 1
     assert b.post("/api/household/join", json={"code": code}).status_code == 404
+
+
+def test_daily_reminder_job(outbox, monkeypatch):
+    c, email = account()
+    c.put("/api/account", json={"email_reminders": True})
+    c.post("/api/bills", json={"name": "Rent", "amount": 5, "due_day": dt.date.today().day})
+    assert c.get("/api/cron/reminders").status_code == 401  # no secret set
+    monkeypatch.setenv("CRON_SECRET", "s3cret")
+    assert c.get("/api/cron/reminders", headers={"Authorization": "Bearer no"}).status_code == 401
+    ok = {"Authorization": "Bearer s3cret"}
+    assert c.get("/api/cron/reminders", headers=ok).json() == {"sent": 0} and not outbox  # email isn't set up
+    monkeypatch.setenv("SMTP_HOST", "mail.example.com")
+    c.get("/api/cron/reminders", headers=ok)
+    assert [m[0] for m in outbox if m[0] == email] == [email]
+
+
+def test_limits_on_accounts_and_reading(monkeypatch):
+    monkeypatch.setattr(auth, "SIGNUP_LIMIT", 1)
+    c, _ = account()
+    assert c.post("/api/signup", json={"email": "x@example.com", "password": "secret1"}).status_code == 429
+    monkeypatch.setattr(main, "READ_LIMIT", 0)
+    monkeypatch.setattr(main.gemini, "ready", lambda: True)
+    assert c.post("/api/extract", files={"file": ("a.jpg", b"\xff\xd8\xff" + b"0" * 50, "image/jpeg")}).status_code == 429
+
+
+def test_database_addresses():
+    """Addresses as Supabase and Vercel show them."""
+    for url in ("postgresql://postgres.abc:p%40ss@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+                "postgres://postgres.abc:p%40ss@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x"):
+        u = db.connect(url).url
+        assert (u.drivername, u.password, u.port, dict(u.query)) == ("postgresql+psycopg", "p@ss", 6543, {})
+
+
+def test_moving_to_another_database(tmp_path):
+    c, email = account()
+    demo, _ = account(setup_db.DEMO)
+    for x in (c, demo):
+        x.post("/api/receipts", json={"vendor": "Shop", "total": 12.5, "date": "2026-12-01", "confidence": 1, "image": "data:image/jpeg;base64," + base64.b64encode(PHOTO).decode()})
+    new = create_engine(f"sqlite:///{(tmp_path / 'new.db').as_posix()}")
+    event.listen(new, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    db.prepare(new)
+    try:
+        setup_db.copy(db.get_engine(), new)
+    finally:
+        assert demo.post("/api/account/delete", json={"password": "secret1"}).status_code < 300
+    with Session(new) as s:
+        emails = set(s.scalars(select(db.User.email)))
+        assert email in emails and setup_db.DEMO not in emails
+        mine = s.scalars(select(db.Receipt).join(db.User, db.User.id == db.Receipt.user_id).where(db.User.email == email)).one()
+        assert (mine.vendor, float(mine.total), mine.image) == ("Shop", 12.5, PHOTO)
+    env = tmp_path / ".env"
+    env.write_text("GEMINI_API_KEY=k\nDATABASE_URL=mysql://old\n", encoding="utf-8")
+    for _ in range(2):
+        setup_db.save_url(env, "postgresql://new")
+    assert env.read_text(encoding="utf-8").splitlines() == ["GEMINI_API_KEY=k", "# Before: DATABASE_URL=mysql://old", "DATABASE_URL=postgresql://new"]
+
+
+def test_vercel_settings():
+    """The app loads from the folder and the name that Vercel uses, and both package lists agree."""
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    module, name = project["tool"]["vercel"]["entrypoint"].split(":")
+    assert module.replace(".", "/") + ".py" in json.loads((root / "vercel.json").read_text(encoding="utf-8"))["functions"]
+    out = subprocess.run([sys.executable, "-c", f"import {module} as m; print(m.{name}.title)"], cwd=root, capture_output=True, text=True, env={**os.environ, "VERCEL": "1"})
+    assert out.stdout.strip() == "Budget Buddy API", out.stderr
+    local = (root / "backend/requirements.txt").read_text(encoding="utf-8").split()
+    assert {x for x in local if not x.startswith(("uvicorn", "mcp"))} == set(project["project"]["dependencies"])
 
 
 def test_email_reminders(outbox):

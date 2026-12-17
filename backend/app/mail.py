@@ -28,7 +28,8 @@ def configured() -> bool:
 
 def public_url() -> str:
     """Address used in emailed links. Never taken from the request, which a sender can forge."""
-    return os.getenv("PUBLIC_URL", "http://localhost:8000").rstrip("/")
+    vercel = os.getenv("VERCEL_PROJECT_PRODUCTION_URL")
+    return (os.getenv("PUBLIC_URL") or (f"https://{vercel}" if vercel else "http://localhost:8000")).rstrip("/")
 
 
 def send(to: str, subject: str, body: str) -> None:

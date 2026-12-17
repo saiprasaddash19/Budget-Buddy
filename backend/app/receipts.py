@@ -18,7 +18,7 @@ from .db import Budget, CategoryBudget, Receipt, User, shared_ids, utcnow
 from .extract import CATEGORIES, MAX_AMOUNT, MAX_ITEMS, PAYMENTS, UNSURE, currency_symbol
 
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
-MAX_BYTES = 5 * 1024 * 1024
+MAX_BYTES = 3 * 1024 * 1024  # Vercel takes 4.5 MB in one request, and base64 adds a third
 TRASH_DAYS = 30
 MAX_TAGS = 10
 
@@ -165,7 +165,7 @@ def sniff(data: bytes) -> str | None:
 
 def check_file(media_type: str, data: bytes) -> None:
     if len(data) > MAX_BYTES:
-        raise HTTPException(413, "The file is larger than 5 MB.")
+        raise HTTPException(413, "The file is larger than 3 MB.")
     if media_type == "application/pdf" and b"%PDF-" not in data[:1024]:
         raise HTTPException(422, "That file is not a readable PDF.")
 

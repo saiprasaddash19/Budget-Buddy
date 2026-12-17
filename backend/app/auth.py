@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import mail
 from .db import Attempt, LoginSession, PasswordReset, User, get_db, utcnow
+from .hosting import ON_VERCEL, client_ip
 
 COOKIE = "rd_session"
 SESSION_DAYS = 7
@@ -24,6 +25,7 @@ WINDOW_MINUTES = 15
 # Failures allowed per window: for one address from one place, from one place, and for one address from anywhere.
 PAIR_LIMIT, IP_LIMIT, EMAIL_LIMIT = 5, 30, 50
 RESET_IP_LIMIT, RESET_EMAIL_LIMIT = 10, 3
+SIGNUP_LIMIT = 10  # new accounts from one place
 
 router = APIRouter(prefix="/api")
 hasher = PasswordHasher()
@@ -87,13 +89,17 @@ def _start_session(db: Session, user: User, request: Request, response: Response
     db.add(LoginSession(token_hash=digest(token), user_id=user.id, expires_at=utcnow() + timedelta(days=SESSION_DAYS)))
     db.commit()
     response.set_cookie(
-        COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=request.url.scheme == "https"
+        COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=ON_VERCEL or request.url.scheme == "https"
     )
     return {"email": user.email, "name": user.name}
 
 
 @router.post("/signup", status_code=201)
 def signup(body: Signup, db: Db, request: Request, response: Response):
+    place = f"signup {client_ip(request)}"
+    if _count(db, place) >= SIGNUP_LIMIT:
+        raise HTTPException(429, f"Too many new accounts from here. Wait {WINDOW_MINUTES} minutes.")
+    _record(db, place)
     user = User(
         email=body.email,
         name=body.name.strip() or body.email.split("@")[0][:100],
@@ -109,7 +115,7 @@ def signup(body: Signup, db: Db, request: Request, response: Response):
 
 @router.post("/login")
 def login(body: Login, db: Db, request: Request, response: Response):
-    ip = request.client.host if request.client else ""
+    ip = client_ip(request)
     pair = f"login {body.email} {ip}"
     limits = {pair: PAIR_LIMIT, f"login-ip {ip}": IP_LIMIT, f"login-email {body.email}": EMAIL_LIMIT}
     if any(_count(db, who) >= limit for who, limit in limits.items()):
@@ -142,7 +148,7 @@ def me(user: CurrentUser):
 @router.post("/forgot", status_code=202)
 def forgot(body: EmailOnly, db: Db, request: Request, tasks: BackgroundTasks):
     """Email a reset link. The answer is the same whether or not the account exists."""
-    by_ip, by_email = f"reset-ip {request.client.host if request.client else ''}", f"reset-email {body.email}"
+    by_ip, by_email = f"reset-ip {client_ip(request)}", f"reset-email {body.email}"
     if _count(db, by_ip) >= RESET_IP_LIMIT:
         raise HTTPException(429, f"Too many requests. Try again in {WINDOW_MINUTES} minutes.")
     allowed = _count(db, by_email) < RESET_EMAIL_LIMIT
@@ -172,6 +178,6 @@ def reset(body: NewPassword, db: Db, request: Request):
     # Sign out everywhere, drop other reset links, and lift any lock on this address.
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
     db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
-    ip = request.client.host if request.client else ""
+    ip = client_ip(request)
     db.execute(delete(Attempt).where(Attempt.who.in_([digest(f"login-email {user.email}"), digest(f"login {user.email} {ip}")])))
     db.commit()

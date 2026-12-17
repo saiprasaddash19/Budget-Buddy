@@ -33,7 +33,7 @@ def read_file(path: int | str) -> tuple[str, bytes]:
     except OSError as e:
         raise tools.ToolError(f"Cannot open {path}: {e.strerror}. Nothing was saved.")
     if len(data) > MAX_BYTES:
-        raise tools.ToolError(f"{path} is larger than 5 MB. Save the receipt without the file, or make the file smaller.")
+        raise tools.ToolError(f"{path} is larger than 3 MB. Save the receipt without the file, or make the file smaller.")
     kind = sniff(data)
     if not kind:
         raise tools.ToolError(f"{path} is not a photo or PDF. Nothing was saved.")
@@ -57,7 +57,7 @@ def use(name: str, arguments: dict) -> str:
     except DatabaseNotConfigured as e:
         raise tools.ToolError(str(e))
     except SQLAlchemyError as e:
-        raise tools.ToolError(f"The database did not answer. Is MySQL running? ({type(e).__name__})")
+        raise tools.ToolError(f"The database did not answer. Check the internet connection and DATABASE_URL. ({type(e).__name__})")
 
 
 async def list_tools(_, __) -> types.ListToolsResult:
