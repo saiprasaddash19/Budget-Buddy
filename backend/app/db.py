@@ -98,6 +98,8 @@ class Receipt(Base):
     items: Mapped[str | None] = mapped_column(Text)  # JSON list of lines
     tags: Mapped[str] = mapped_column(String(400), default="", server_default="")  # comma-separated
     unsure: Mapped[str] = mapped_column(String(60), default="", server_default="")  # fields that were hard to read, comma-separated
+    keep_until: Mapped[dt.date | None] = mapped_column(Date)  # end of the warranty or of the time to return it
+    splits: Mapped[str | None] = mapped_column(Text)  # JSON list of what others owe: name, amount, paid
     deleted_at: Mapped[dt.datetime | None]  # set while the receipt is in the trash
     image_type: Mapped[str | None] = mapped_column(String(20))
     # Deferred so listing receipts never pulls the photos.

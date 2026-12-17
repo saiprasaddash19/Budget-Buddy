@@ -6,6 +6,7 @@ and Buddy both use plan(), so they always give the same answer.
 
 import calendar
 import datetime as dt
+import json
 import math
 from collections import defaultdict
 from statistics import mean, median
@@ -19,11 +20,12 @@ from sqlalchemy.orm import Session
 from .auth import CurrentUser, Db
 from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids
 from .extract import CATEGORIES
-from .money import Totals
+from .money import Totals, money, share
 from .receipts import Limit, Month
 
 HISTORY = 3  # complete months that averages and suggestions are based on
 PRIOR_DAYS = 10  # how much past months count in the forecast, so one big day early on doesn't run away with it
+ENDING_DAYS = 30  # how long before its end a warranty is mentioned
 BILL_LIKE = {"Electricity", "Internet & phone", "Rent"}  # two months in a row are enough to suggest a bill
 
 router = APIRouter(prefix="/api/month")
@@ -99,20 +101,82 @@ def _repeating(rows: list[tuple[Receipt, float | None]], bills: list[Bill], toda
     return sorted(found, key=lambda x: -x["about"])
 
 
+def _stands_out(rows: list[tuple[Receipt, float | None]], bills: list[Bill], past: list[str], today: dt.date, home: str) -> list[dict]:
+    """Price rises, unusually large purchases and categories that differ from earlier months."""
+    rows = sorted(((r, w) for r, w in rows if w is not None and r.date <= today), key=lambda x: (x[0].date, x[0].id))
+    month, found = f"{today:%Y-%m}", []
+
+    # The same payment that went up, after being steady at least twice.
+    paid, prices = defaultdict(list), defaultdict(list)
+    for r, _ in rows:
+        if r.vendor.strip() and r.total and r.total > 0:
+            paid[r.vendor.strip().lower(), r.currency].append(r)
+            for i in json.loads(r.items) if r.items else []:
+                if (i["amount"] or 0) > 0:
+                    prices[r.vendor.strip().lower(), r.currency, i["name"].strip().lower()].append((r, i["name"].strip(), i["amount"] / i["qty"]))
+    for (_, cur), l in paid.items():
+        if len(l) < 3 or f"{l[-1].date:%Y-%m}" != month or len({f"{r.date:%Y-%m}" for r in l}) != len(l):
+            continue
+        older, before, now = (float(r.total) for r in l[-3:])
+        if abs(older - before) <= before * 0.01 and now > before * 1.03:
+            found.append({"kind": "price", "text": f"{l[-1].vendor} went up from {money(cur, before)} to {money(cur, now)}."})
+    for (_, cur, _), l in prices.items():
+        (a, _, before), (b, name, now) = l[-2] if len(l) > 1 else l[-1], l[-1]
+        if a.date < b.date and f"{b.date:%Y-%m}" == month and now > before * 1.1:
+            found.append({"kind": "price", "text": f"{name} at {b.vendor} now costs {money(cur, now)}, up from {money(cur, before)}."})
+    found = found[:3]
+
+    bill_names = [b.name for b in bills]
+    loose = [(r, w) for r, w in rows if not any(_same(r.vendor, n) for n in bill_names)]
+    for r, w in loose:
+        usual = [x for o, x in loose if o.category == r.category and o.date < r.date]
+        if f"{r.date:%Y-%m}" == month and len(usual) >= 4 and w > 3 * median(usual) > 0:
+            found.append({"kind": "large", "text": f"{r.vendor or 'A receipt'} on {r.date.day} {r.date:%B} was {money(home, w)}, much more than you usually spend at once on {r.category.lower()}."})
+
+    # Compared with the same days of earlier months. One month alone says too little.
+    if len(past) >= 2:
+        def by_now(m: str, category: str | None = None) -> float:
+            return sum(w for r, w in loose if f"{r.date:%Y-%m}" == m and r.date.day <= today.day and category in (None, r.category))
+
+        usual_all = mean(by_now(m) for m in past)
+        for c in CATEGORIES:
+            now, usual = by_now(month, c), mean(by_now(m, c) for m in past)
+            if usual > 0 and now > usual * 1.5 and now - usual > usual_all * 0.1:
+                found.append({"kind": "more", "text": f"You have spent {money(home, now)} on {c.lower()} so far, against about {money(home, usual)} by this day in earlier months."})
+        now = by_now(month)
+        if today.day >= 7 and 0 < now < usual_all * 0.8:
+            found.append({"kind": "less", "text": f"Well done: apart from bills you have spent {money(home, now)} so far, {money(home, usual_all - now)} less than usual by this day."})
+    return found[:6]
+
+
+def _owed(db: Session, user: User) -> list[dict]:
+    """What others still have to pay back for bills that the user paid."""
+    people = {}
+    for r in db.scalars(select(Receipt).where(Receipt.user_id == user.id, Receipt.deleted_at.is_(None), Receipt.splits.is_not(None)).order_by(Receipt.date, Receipt.id)):
+        for s in json.loads(r.splits):
+            if not s["paid"]:
+                p = people.setdefault((s["name"].lower(), r.currency), {"name": s["name"], "currency": r.currency, "amount": 0, "for": []})
+                p["amount"] = round(p["amount"] + s["amount"], 2)
+                p["for"].append({"receipt_id": r.id, "vendor": r.vendor, "date": r.date, "amount": s["amount"]})
+    return sorted(people.values(), key=lambda p: -p["amount"])
+
+
 def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
     today = today or dt.date.today()
     month, days = _back(today, 0), _days(_back(today, 0))
     totals = Totals(user)
 
-    def worth(r: Receipt) -> float | None:  # None when there is no exchange rate
+    def worth(r: Receipt, v) -> float | None:  # None when there is no exchange rate
         rate = 1 if r.currency == totals.home else totals.rates.get(r.currency)
-        return None if r.total is None or not rate else float(r.total) * rate
+        return None if v is None or not rate else float(v) * rate
 
     since = dt.date.fromisoformat(_back(today, 6) + "-01")
     until = today.replace(day=days)
     shared = shared_ids(user)
-    rows = [(r, worth(r)) for r in db.scalars(select(Receipt).where(
-        Receipt.user_id.in_(shared), Receipt.deleted_at.is_(None), Receipt.date.between(since, until)))]
+    found = list(db.scalars(select(Receipt).where(
+        Receipt.user_id.in_(shared), Receipt.deleted_at.is_(None), Receipt.date.between(since, until))))
+    rows = [(r, worth(r, share(r))) for r in found]
+    full = [(r, worth(r, r.total)) for r in found]  # with the parts that others owe
     bills = db.scalars(select(Bill).where(Bill.user_id.in_(shared))).all()
 
     per_month = defaultdict(lambda: defaultdict(float))  # month: category: spent
@@ -124,14 +188,14 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
             if not any(b.receipt_id == r.id or _same(r.vendor, b.name) for b in bills):
                 loose[key][r.category] += w
         if f"{r.date:%Y-%m}" == month:
-            totals.add(r.currency, r.total)
+            totals.add(r.currency, share(r))
 
     # What is still to pay this month. A bill that varies counts as much as it usually was.
     due, unknown = defaultdict(float), 0
     for b in bills:
         if b.paid_for == month:
             continue
-        usual = [w for r, w in rows if w is not None and _same(r.vendor, b.name)]
+        usual = [w for r, w in full if w is not None and _same(r.vendor, b.name)]
         if b.amount is None and not usual:
             unknown += 1
         due[b.category] += float(b.amount) if b.amount is not None else mean(usual) if usual else 0
@@ -166,7 +230,12 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
         "forecast": round(forecast(), 2),
         "budgets_at_risk": [{"category": c, "limit": v, "spent": round(per_month[month][c], 2), "forecast": round(f, 2)}
                             for c, v in limits.items() if (f := forecast(c)) > v],
-        "looks_like_bills": _repeating(rows, bills, today),
+        "looks_like_bills": _repeating(full, bills, today),
+        "stands_out": _stands_out(rows, bills, past, today, totals.home),
+        "owed_to_you": _owed(db, user),
+        "warranties_ending": [{"receipt_id": r.id, "vendor": r.vendor, "until": r.keep_until, "days_left": (r.keep_until - today).days} for r in db.scalars(
+            select(Receipt).where(Receipt.user_id.in_(shared), Receipt.deleted_at.is_(None), Receipt.keep_until.between(today, today + dt.timedelta(days=ENDING_DAYS)))
+            .order_by(Receipt.keep_until))],
         "suggested_budgets": [{"category": c, "monthly_average": round(v, 2), "suggested": _round_up(v), "current": limits.get(c)}
                               for c, v in averages.items() if v >= 1],
         "based_on_months": past[::-1],

@@ -64,13 +64,16 @@ Making changes
 
 Guide to the website
 - This month: income, money spent, bills still to pay, money left and how much that is per day, and a forecast for the end of the month. "Add income" is here, and payments that look like monthly bills can be added with one click.
+  It also shows what stands out (price rises, unusually large purchases), who still owes you for split bills, and warranties ending soon.
+- Splitting a bill: open a receipt and choose "Split with someone". Only the user's own share counts in totals and budgets. "Paid back" on the home page settles what someone owes.
+- Warranties: a receipt has a "Warranty or return until" date; the home page mentions it 30 days before.
 - Receipts: every receipt, with search, filters and sorting. Clicking one opens it next to its photo to correct it; saving it marks it as checked. Fields that were hard to read are highlighted. Ticking several lets you change or delete them together. "Export CSV" downloads them and "Trash" brings back deleted ones for 30 days.
 - The box beside every page adds bills: "Scan with camera", "Upload bills" (photos or PDFs up to 3 MB, or drop them there), "Add manually" and "Import a CSV file".
 - Bills: rent, electricity and other monthly bills with their due day. "Record payment" marks one as paid and adds its receipt.
-- Summary: spending of one month by category, payment method, shop and item, compared with the month before. "Print report" also saves it as a PDF.
+- Summary: spending of one month by category, payment method, shop and item, compared with the month before, with a calendar of what was spent each day. "Print report" also saves it as a PDF.
 - Budgets: monthly limits per category and per payment method, with alerts at 80% and 100%. "Suggest budgets" works out limits from past months.
 - Goals: money saved towards something, and how much to put aside each month to be in time.
-- The button with the user's name opens the account page: name, currency and exchange rates, email reminders for bills, sharing with the household through an invite code, installing the app, changing the password and deleting the account.
+- The button with the user's name opens the account page: name, currency and exchange rates, email reminders for bills, sharing with the household through an invite code, installing the app, downloading a backup of all receipts and photos, changing the password and deleting the account.
 - The round sun or moon button switches between light and dark.
 - "Needs review" means a detail is missing or the reading was uncertain. "Possible duplicate" means another receipt has the same shop, date and total.
 

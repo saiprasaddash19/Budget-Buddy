@@ -1,7 +1,9 @@
 """API tests. SQLite by default; set TEST_DATABASE_URL to run them against Postgres."""
 
 import base64
+import csv
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 import uuid
+import zipfile
 from pathlib import Path
 
 _sqlite = (Path(tempfile.mkdtemp()) / "test.db").as_posix()
@@ -596,3 +599,90 @@ def test_a_bill_from_a_saved_payment():
     assert c.post("/api/bills", json={**bill, "receipt_id": now}).json()["paid_month"] == dt.date.today().strftime("%Y-%m")
     assert c.post("/api/bills", json={**bill, "receipt_id": old}).json()["paid_month"] is None
     assert account()[0].post("/api/bills", json={**bill, "receipt_id": now}).status_code == 404
+
+
+def test_splitting_a_bill():
+    c, email = account()
+    today = dt.date(2026, 6, 10)
+    ravi, meera = {"name": "Ravi", "amount": 400, "paid": False}, {"name": "Meera", "amount": 300.5, "paid": True}
+    bill = {**BILL, "date": "2026-06-05", "total": 1000, "splits": [ravi, meera]}
+    made = c.post("/api/receipts", json=bill).json()
+    assert made["total"] == 1000 and made["splits"] == [ravi, meera]
+    c.post("/api/receipts", json={**bill, "vendor": "Cab", "splits": [{"name": "ravi ", "amount": 100}]})
+    dollars = c.post("/api/receipts", json={**bill, "currency": "$", "splits": [ravi]}).json()
+
+    # The own share is the same whether the others have paid back or not.
+    p = plan_of(email, today)
+    assert p["spent"] == 299.5 + 900 and p["not_included_no_exchange_rate"] == {"$": 600}
+    assert [(o["name"], o["currency"], o["amount"], len(o["for"])) for o in p["owed_to_you"]] == [("Ravi", "₹", 500, 2), ("Ravi", "$", 400, 1)]
+
+    assert TestClient(main.app).post("/api/receipts/settle", json={"name": "Ravi", "currency": "₹"}).status_code == 401
+    other, _ = account()
+    assert other.post("/api/receipts/settle", json={"name": "Ravi", "currency": "₹"}).json() == {"receipts": 0}
+    assert c.post("/api/receipts/settle", json={"name": "RAVI", "currency": "₹"}).json() == {"receipts": 2}
+    p = plan_of(email, today)
+    assert p["spent"] == 1199.5 and [o["currency"] for o in p["owed_to_you"]] == ["$"]
+    c.delete(f"/api/receipts/{dollars['id']}")
+    assert plan_of(email, today)["owed_to_you"] == []
+
+    for wrong in ({"splits": [{**ravi, "amount": 1000.5}]}, {"splits": [{**ravi, "amount": 0}]}, {"splits": [{**ravi, "name": " "}]}, {"total": None}):
+        assert c.post("/api/receipts", json={**bill, **wrong}).status_code == 422
+
+
+def test_warranties():
+    c, email = account()
+    today = dt.date(2026, 6, 10)
+    for vendor, until in (("Late", "2026-07-11"), ("Last", "2026-07-10"), ("Today", "2026-06-10"), ("Over", "2026-06-09"), ("None", None)):
+        assert c.post("/api/receipts", json={**BILL, "vendor": vendor, "keep_until": until}).json()["keep_until"] == until
+    assert [(w["vendor"], w["days_left"]) for w in plan_of(email, today)["warranties_ending"]] == [("Today", 0), ("Last", 30)]
+
+
+def test_what_stands_out():
+    c, email = account()
+    today = dt.date(2026, 6, 10)
+
+    def spend(date, vendor, total, category="Food", **more):
+        assert c.post("/api/receipts", json={**BILL, "date": date, "vendor": vendor, "total": total, "category": category, "items": [], **more}).status_code == 201
+
+    for m in (3, 4, 5):
+        spend(f"2026-0{m}-05", "Filmbox", 199, "Internet & phone")
+        spend(f"2026-0{m}-04", "Corner Shop", 300)
+        spend(f"2026-0{m}-08", "Corner Shop", 300, items=[{"name": "Milk", "qty": 2, "amount": 100}])
+    assert plan_of(email, today)["stands_out"] == []  # nothing this month yet
+    spend("2026-06-03", "Corner Shop", 320, items=[{"name": "milk", "qty": 1, "amount": 60}])
+    spend("2026-06-05", "Filmbox", 249, "Internet & phone")
+    out = plan_of(email, today)["stands_out"]
+    assert [x["kind"] for x in out] == ["price", "price", "less"], out
+    spend("2026-06-09", "Grand Hall", 2000)
+    out = plan_of(email, today)["stands_out"]
+    assert [x["kind"] for x in out] == ["price", "price", "large", "more"]
+    assert out[0]["text"] == "Filmbox went up from ₹199.00 to ₹249.00." and "₹60.00, up from ₹50.00" in out[1]["text"]
+    assert "Grand Hall on 9 June was ₹2,000.00" in out[2]["text"] and "₹2,320.00 on food so far, against about ₹600.00" in out[3]["text"]
+
+
+def test_backup():
+    c, _ = account()
+    url = "data:image/jpeg;base64," + base64.b64encode(PHOTO).decode()
+    made = c.post("/api/receipts", json={**BILL, "vendor": "=A/B ☕", "image": url, "splits": [{"name": "Ravi", "amount": 33}]}).json()
+    c.post("/api/receipts", json={**BILL, "vendor": "No photo", "date": None})
+    gone = c.post("/api/receipts", json={**BILL, "vendor": "Deleted"}).json()
+    c.delete(f"/api/receipts/{gone['id']}")
+    c.post("/api/bills", json={"name": "Rent", "amount": 8000, "due_day": 28})
+    c.post("/api/goals", json={"name": "Trip", "target": 9000})
+    c.put("/api/budget", json={"cat_limits": {"Food": 900}})
+    other, _ = account()
+    other.post("/api/receipts", json={**BILL, "vendor": "Private"})
+
+    r = c.get("/api/backup")
+    assert r.status_code == 200 and ".zip" in r.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.testzip() is None
+    photo = f"photos/2026-12-09 AB {made['id']}.jpg"
+    assert z.namelist() == ["receipts.csv", "everything else.json", photo] and z.read(photo) == PHOTO
+    rows = list(csv.DictReader(io.StringIO(z.read("receipts.csv").decode("utf-8-sig"))))
+    assert {x["Vendor"] for x in rows} == {"'=A/B ☕", "No photo"}
+    row = next(x for x in rows if x["File"])
+    assert (row["File"], row["My share"], row["Split with"]) == (photo, "1500.0", "Ravi 33.0")
+    rest = json.loads(z.read("everything else.json"))
+    assert rest["bills"][0]["name"] == "Rent" and rest["goals"][0]["name"] == "Trip" and rest["budgets"]["cat_limits"] == {"Food": 900}
+    assert TestClient(main.app).get("/api/backup").status_code == 401

@@ -280,6 +280,27 @@ def test_updating_receipts():
     assert again["possible_duplicate_of"] == rid and again["needs_review"]
 
 
+def test_splitting_by_chat():
+    c, email = account()
+    ravi = {"name": "Ravi", "amount": 40}
+    new = {"vendor": "Cafe", "date": f"{MONTH}-01", "total": 100, "confidence": 1, "keep_until": "2030-01-31"}
+    with pytest.raises(tools.ToolError, match="more than the total"):
+        run(email, "add_receipts", receipts=[{**new, "splits": [{**ravi, "amount": 101}]}])
+    rid = run(email, "add_receipts", receipts=[new])["saved"][0]["id"]
+    run(email, "update_receipts", ids=[rid], splits=[ravi])
+    with pytest.raises(tools.ToolError, match="more than the total"):
+        run(email, "update_receipts", ids=[rid], total=30)
+    [r] = c.get("/api/receipts").json()
+    assert (r["total"], r["keep_until"], r["splits"]) == (100, "2030-01-31", [{**ravi, "paid": False}])
+    assert run(email, "search_receipts")["found"]["total"] == 60 and run(email, "summarize_spending")["all"]["total"] == 60
+    assert run(email, "get_month_plan")["owed_to_you"][0]["amount"] == 40
+    assert run(email, "mark_paid_back", name="ravi")["settled_receipts"] == [rid]
+    with pytest.raises(tools.ToolError, match="doesn't owe"):
+        run(email, "mark_paid_back", name="Ravi")
+    run(email, "update_receipts", ids=[rid], splits=[])
+    assert run(email, "search_receipts")["found"]["total"] == 100
+
+
 def test_mcp_server(tmp_path, monkeypatch):
     """Starts the real server the way an AI app does, and talks to it."""
     from mcp import ClientSession, StdioServerParameters

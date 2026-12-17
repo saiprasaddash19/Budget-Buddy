@@ -38,6 +38,8 @@ BILLS = [
 ]
 # name, target, due in this many days, amounts put in (this month first)
 GOALS = [("Goa trip", 40000, 150, [3000, 5000, 5000]), ("New laptop", 65000, None, [0, 8000, 4500])]
+SPLITS = {"restaurant-01.jpg": [("Ravi", 500), ("Meera", 500)]}  # sample: what others owe for it
+WARRANTIES = {"electronics-01.jpg": 730, "shoes-01.jpg": 60}  # sample: days from its date
 INCOME = ("Salary", 45000)
 # A payment without a photo in each of the last three months, which the home page offers to add as a bill
 REPEATING = {"vendor": "Streambox", "total": 499, "category": "Other", "payment": "Card", "confidence": 1, "reviewed": True}
@@ -77,8 +79,10 @@ def main() -> None:
             tags, note = NOTES.get(file, ("", ""))
             image = (SAMPLES / file).read_bytes()
             lines = s.pop("items", None)
+            others = [{"name": n, "amount": a, "paid": False} for n, a in SPLITS.get(file, [])]
             s["date"] = s["date"] and date.fromisoformat(s["date"])
-            stored[file] = Receipt(user_id=user.id, image=image, tags=tags, note=note, items=lines and json.dumps(lines, ensure_ascii=False),
+            keep = file in WARRANTIES and s["date"] + timedelta(days=WARRANTIES[file])
+            stored[file] = Receipt(user_id=user.id, keep_until=keep or None, splits=json.dumps(others) if others else None, image=image, tags=tags, note=note, items=lines and json.dumps(lines, ensure_ascii=False),
                                    image_type="application/pdf" if file.endswith(".pdf") else "image/jpeg", **s)
             db.add(stored[file])
             db.flush()  # one at a time, so ids follow the order in the file

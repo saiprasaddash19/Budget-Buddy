@@ -98,8 +98,8 @@ function signedOut(message){
 $('#out').onclick = async () => { try { await api('/api/logout', 'POST'); signedOut() } catch(e){ toast(e.message) } };
 
 /* ---------- receipts in the database ---------- */
-const fromApi = d => ({ id: d.id, img: d.image || '', date: d.date || '', vendor: d.vendor, total: d.total, tax: d.tax, cat: d.category, pay: d.payment, cur: d.currency, conf: d.confidence, reviewed: d.reviewed, note: d.note, tags: d.tags, items: d.items, unsure: d.unsure, pdf: d.pdf, by: d.user_id });
-const toApi = i => ({ date: i.date || null, vendor: i.vendor, total: i.total, tax: i.tax, category: i.cat, payment: i.pay, currency: i.cur, confidence: i.conf, reviewed: i.reviewed, note: i.note || '', tags: i.tags || [], items: i.items || [], unsure: i.unsure || [] });
+const fromApi = d => ({ id: d.id, img: d.image || '', date: d.date || '', vendor: d.vendor, total: d.total, tax: d.tax, cat: d.category, pay: d.payment, cur: d.currency, conf: d.confidence, reviewed: d.reviewed, note: d.note, tags: d.tags, items: d.items, unsure: d.unsure, pdf: d.pdf, by: d.user_id, keep: d.keep_until || '', splits: d.splits || [] });
+const toApi = i => ({ date: i.date || null, vendor: i.vendor, total: i.total, tax: i.tax, category: i.cat, payment: i.pay, currency: i.cur, confidence: i.conf, reviewed: i.reviewed, note: i.note || '', tags: i.tags || [], items: i.items || [], unsure: i.unsure || [], keep_until: i.keep || null, splits: i.splits || [] });
 // New receipts carry their photo as a data: URL; afterwards img is a link to the stored one.
 const create = async i => fromApi(await api('/api/receipts', 'POST', { ...toApi(i), image: i.img || null }));
 
@@ -144,10 +144,12 @@ const money = (i, v) => v == null || v === '' ? '—' : (i.cur || BC()).replace(
 const about = v => BC().replace(/[<>&"']/g, '') + Math.round(v).toLocaleString();
 // What one unit of a currency is worth in the user's own, or 0 when no rate is set.
 const rateOf = cur => !cur || cur === BC() ? 1 : (acct.rates || {})[cur] || 0;
-const sumOf = (list, f = 'total') => list.reduce((a,i) => a + (+i[f] || 0) * rateOf(i.cur), 0);
+// The user's own share: the total without what others owe for it, paid back or not.
+const share = i => (+i.total || 0) - (i.splits || []).reduce((a,s) => a + s.amount, 0);
+const sumOf = (list, f = 'total') => list.reduce((a,i) => a + (f === 'total' ? share(i) : +i[f] || 0) * rateOf(i.cur), 0);
 // Amounts that sumOf leaves out, as text: "plus $12.00".
 function leftOut(list){
-  const g = {}; list.forEach(i => { if (i.total && !rateOf(i.cur)) g[i.cur] = (g[i.cur] || 0) + +i.total });
+  const g = {}; list.forEach(i => { if (share(i) && !rateOf(i.cur)) g[i.cur] = (g[i.cur] || 0) + share(i) });
   const l = Object.entries(g).map(([cur, v]) => money({ cur }, v)); return l.length ? 'plus ' + l.join(' and ') : '';
 }
 const key = i => (i.vendor || '').trim().toLowerCase() + '|' + i.date + '|' + i.total;
@@ -257,7 +259,7 @@ $('#bMan').onclick = () => {
 
 /* ---------- views ---------- */
 function draw(){ billBadge(); ({ home: drawHome, list: drawList, bills: drawBills, sum: drawSum, bud: drawBud, goals: drawGoals, acc: drawAcc, trash: drawTrash })[view]() }
-const NO_FILTER = { q:'', tag:'', by:'', month:'', cat:'', pay:'', st:'', sort:'added' };
+const NO_FILTER = { q:'', tag:'', by:'', month:'', day:'', cat:'', pay:'', st:'', sort:'added' };
 let flt = { ...NO_FILTER };
 const SORTS = {
   added: null, // the server already sends the newest first
@@ -271,13 +273,17 @@ function shown(){
   const l = items.filter(i =>
     (!q || [i.vendor, i.cat, i.pay, i.date, i.total, i.note, ...i.tags, ...i.items.map(x => x.name)].join(' ').toLowerCase().includes(q)) &&
     (!flt.month || (i.date || '').slice(0,7) === flt.month) &&
+    (!flt.day || i.date === flt.day) &&
     (!flt.cat || i.cat === flt.cat) &&
     (!flt.tag || i.tags.some(t => t.toLowerCase() === flt.tag)) &&
     (!flt.by || i.by === +flt.by) &&
     (!flt.pay || (flt.pay === 'none' ? !i.pay : i.pay === flt.pay)) &&
-    (!flt.st || (flt.st === 'rev' ? needsReview(i) : flt.st === 'dup' ? isDup(i) : !needsReview(i) && !isDup(i))));
+    (!flt.st || (flt.st === 'rev' ? needsReview(i) : flt.st === 'dup' ? isDup(i) : flt.st === 'owed' ? i.splits.some(s => !s.paid) : flt.st === 'keep' ? i.keep >= today() : !needsReview(i) && !isDup(i))));
   return SORTS[flt.sort] ? l.sort(SORTS[flt.sort]) : l;
 }
+// Names used in earlier splits, to pick from.
+const people = () => [...new Map(items.flatMap(i => i.splits).map(s => [s.name.toLowerCase(), s.name])).values()].sort();
+const dayName = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const opts = (list, sel) => list.map(([v, t]) => '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
 // Tags as [lower case, as first typed], so Office and office are one filter.
 const tagsOf = () => [...new Map(items.flatMap(i => i.tags).map(t => [t.toLowerCase(), t]))].sort((a,b) => a[0].localeCompare(b[0]));
@@ -298,14 +304,14 @@ function drawList(){
     pick('month', 'Month', [['', 'Month'], ...months.map(m => [m, m])]) +
     pick('cat', 'Category', [['', 'Category'], ...CATS.map(x => [x, x])]) +
     pick('pay', 'Payment method', [['', 'Payment'], ...PAYS.filter(Boolean).map(x => [x, x]), ['none', 'Not shown']]) +
-    pick('st', 'Status', [['', 'Status'], ['rev', 'Needs review'], ['dup', 'Possible duplicate'], ['ok', 'Looks good']]) +
+    pick('st', 'Status', [['', 'Status'], ['rev', 'Needs review'], ['dup', 'Possible duplicate'], ['ok', 'Looks good'], ['owed', 'Others owe me'], ['keep', 'Warranty or return open']]) +
     (allTags.length ? pick('tag', 'Tag', [['', 'Tag'], ...allTags]) : '') +
     (sharing() ? pick('by', 'Added by', [['', 'Everyone'], ...acct.members.map(m => [String(m.id), m.name])]) : '') +
     pick('sort', 'Sort by', [['added', 'Newest'], ['date', 'Latest date'], ['high', 'Highest total'], ['low', 'Lowest total'], ['vendor', 'Vendor A to Z']]) +
     '</div><div id="rows"></div>';
   c.innerHTML = h;
   // Only the rows are redrawn while filtering, so the search box keeps its focus.
-  c.querySelectorAll('[data-f]').forEach(el => el.oninput = () => { flt[el.dataset.f] = el.value; drawRows() });
+  c.querySelectorAll('[data-f]').forEach(el => el.oninput = () => { flt[el.dataset.f] = el.value; if (el.dataset.f === 'month') flt.day = ''; drawRows() });
   if (items.length) drawRows();
   if (old) $('#imp').onclick = importOld;
   const s = $('#billGo'); if (s) s.onclick = () => go('bills');
@@ -334,9 +340,9 @@ function drawRows(){
   const l = shown(), seen = new Set(l.map(i => i.id));
   sel.forEach(id => seen.has(id) || sel.delete(id));
   const box = $('#rows'), on = Object.keys(NO_FILTER).some(k => k !== 'sort' && flt[k]);
-  box.innerHTML = '<div class="row found"><span class="fine" role="status">' + (on ? 'Showing ' + l.length + ' of ' + items.length + ', total ' + [money({}, sumOf(l)), leftOut(l)].filter(Boolean).join(', ') : '') + '</span><span class="acts-r">' +
+  box.innerHTML = '<div class="row found"><span class="fine" role="status">' + (on ? 'Showing ' + l.length + ' of ' + items.length + (flt.day ? ', only ' + dayName(flt.day) : '') + ', total ' + [money({}, sumOf(l)), leftOut(l)].filter(Boolean).join(', ') : '') + '</span><span class="acts-r">' +
     (on ? '<button class="btn ghost sm" id="clr">Clear filters</button> ' : '') + '<button class="btn ghost sm" id="exp"' + (l.length ? '' : ' disabled') + '>Export ' + (on ? 'these' : 'CSV') + '</button> <button class="btn ghost sm" id="bTrash">Trash</button></span></div>' + pickBar() +
-    (l.length ? '<div class="scroll"><table><thead><tr><th class="tick"><input type="checkbox" id="pAll" aria-label="Select all shown"' + (sel.size === l.length ? ' checked' : '') + '></th><th></th><th>Date</th><th>Vendor</th><th class="num">Total</th><th class="num">Tax</th><th>Category</th><th>Paid by</th><th>Status</th></tr></thead><tbody>' + l.map(i => '<tr data-id="' + i.id + '"' + (sel.has(i.id) ? ' class="sel"' : '') + '><td class="tick"><input type="checkbox"' + (sel.has(i.id) ? ' checked' : '') + ' aria-label="Select ' + esc(i.vendor || 'receipt') + '"></td><td>' + (i.pdf ? '<div class="thumb pdf">PDF</div>' : i.img ? '<img class="thumb" alt="" loading="lazy" src="' + i.img + '">' : '<div class="thumb"></div>') + '</td><td class="when">' + esc(i.date || '—') + '</td><td>' + esc(i.vendor || 'Unnamed') + (sharing() ? '<span class="fine vnote">Added by ' + esc(nameOf(i.by)) + '</span>' : '') + (i.note ? '<span class="fine vnote" title="' + esc(i.note) + '">' + esc(i.note) + '</span>' : '') + (i.tags.length ? '<div>' + i.tags.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '') + '</td><td class="num">' + money(i, i.total) + (i.cur !== BC() && i.total != null && rateOf(i.cur) ? '<span class="fine vnote">' + money({}, i.total * rateOf(i.cur)) + '</span>' : '') + '</td><td class="num">' + money(i, i.tax) + '</td><td>' + esc(i.cat) + '</td><td>' + esc(i.pay || '—') + '</td><td>' + tags(i) + '</td></tr>').join('') + '</tbody></table></div>'
+    (l.length ? '<div class="scroll"><table><thead><tr><th class="tick"><input type="checkbox" id="pAll" aria-label="Select all shown"' + (sel.size === l.length ? ' checked' : '') + '></th><th></th><th>Date</th><th>Vendor</th><th class="num">Total</th><th class="num">Tax</th><th>Category</th><th>Paid by</th><th>Status</th></tr></thead><tbody>' + l.map(i => '<tr data-id="' + i.id + '"' + (sel.has(i.id) ? ' class="sel"' : '') + '><td class="tick"><input type="checkbox"' + (sel.has(i.id) ? ' checked' : '') + ' aria-label="Select ' + esc(i.vendor || 'receipt') + '"></td><td>' + (i.pdf ? '<div class="thumb pdf">PDF</div>' : i.img ? '<img class="thumb" alt="" loading="lazy" src="' + i.img + '">' : '<div class="thumb"></div>') + '</td><td class="when">' + esc(i.date || '—') + '</td><td>' + esc(i.vendor || 'Unnamed') + (sharing() ? '<span class="fine vnote">Added by ' + esc(nameOf(i.by)) + '</span>' : '') + (i.note ? '<span class="fine vnote" title="' + esc(i.note) + '">' + esc(i.note) + '</span>' : '') + (i.keep >= today() ? '<span class="fine vnote">Warranty or return until ' + dayName(i.keep) + '</span>' : '') + (i.tags.length ? '<div>' + i.tags.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '') + '</td><td class="num">' + money(i, i.total) + (i.cur !== BC() && i.total != null && rateOf(i.cur) ? '<span class="fine vnote">' + money({}, i.total * rateOf(i.cur)) + '</span>' : '') + (i.splits.length ? '<span class="fine vnote">Your share ' + money(i, share(i)) + '</span>' : '') + '</td><td class="num">' + money(i, i.tax) + '</td><td>' + esc(i.cat) + '</td><td>' + esc(i.pay || '—') + '</td><td>' + tags(i) + '</td></tr>').join('') + '</tbody></table></div>'
       : '<div class="empty"><b>No receipts match</b><br>Try a different search or clear the filters.</div>');
   box.querySelectorAll('tbody tr').forEach(r => {
     const id = +r.dataset.id, tick = r.querySelector('.tick input');
@@ -386,6 +392,7 @@ function drawSum(){
   const [y, m] = sumMonth.split('-').map(Number), prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2,'0'), diff = tot - (mt[prev] || 0);
   c.innerHTML = '<div class="row"><h2 style="margin:0">Month</h2><select id="mSel">' + months.map(m => '<option ' + (m === sumMonth ? 'selected' : '') + '>' + m + '</option>').join('') + '</select><button class="btn ghost sm" id="bPrint" style="margin-left:auto">Print report</button></div>' +
     '<div class="stats"><div class="stat"><small>Spent</small><div class="mono">' + money({}, tot) + '</div>' + (also ? '<small>' + also + '</small>' : '') + '</div><div class="stat"><small>Compared with ' + prev + '</small><div class="mono">' + (prev in mt ? (diff < 0 ? '−' : '+') + money({}, Math.abs(diff)) : '—') + '</div></div><div class="stat"><small>Tax</small><div class="mono">' + money({}, tax) + '</div></div><div class="stat"><small>Receipts</small><div>' + inM.length + '</div></div></div>' +
+    calendar(y, m, inM) +
     '<div class="cols"><div><h2>By category</h2>' + bars(group(i => i.cat)) + '</div><div><h2>By payment method</h2>' + bars(group(i => i.pay || 'Not shown')) + '</div>' +
     '<div><h2>Top vendors</h2>' + bars(group(i => i.vendor || 'Unnamed').slice(0,5)) + '</div><div><h2>Last months</h2>' + bars(Object.keys(mt).sort().slice(-6).map(k => [k, mt[k]])) + '</div>' + (topItems.length ? '<div><h2>Top items</h2>' + bars(topItems) + '</div>' : '') + '</div>' +
     (also ? '<p class="fine" style="margin-top:16px">' + also.replace('plus ', '') + ' could not be added, because no exchange rate is set. You can set one in your account.</p>' : '');
@@ -399,7 +406,22 @@ function drawSum(){
     // The title becomes the suggested file name when saving as PDF.
     const title = document.title; document.title = 'Expenses ' + sumMonth; print(); document.title = title;
   };
+  c.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { flt = { ...NO_FILTER, month: sumMonth, day: b.dataset.day }; go('list') });
   $('#mSel').onchange = e => { sumMonth = e.target.value; drawSum() };
+}
+
+// One square per day, darker the more was spent. A day with receipts opens them.
+function calendar(y, m, list){
+  const by = {}; list.forEach(i => (by[i.date] = by[i.date] || []).push(i));
+  const sums = Object.fromEntries(Object.entries(by).map(([d, l]) => [d, sumOf(l)])), top = Math.max(...Object.values(sums), 1);
+  const short = v => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: v < 1e4 ? 1 : 0 }).format(Math.round(v)), days = new Date(y, m, 0).getDate();
+  const week = [...Array(7)].map((_, n) => '<span class="fine" aria-hidden="true">' + new Date(2024, 0, n + 1).toLocaleDateString(undefined, { weekday: 'short' }) + '</span>').join(''); // 1 January 2024 was a Monday
+  const cells = [...Array(days)].map((_, n) => {
+    const d = y + '-' + String(m).padStart(2,'0') + '-' + String(n + 1).padStart(2,'0'), l = by[d], now = d === today() ? ' now' : '', at = n ? '' : ' style="grid-column:' + ((new Date(y, m - 1, 1).getDay() + 6) % 7 + 1) + '"';
+    if (!l) return '<div class="day' + now + '"' + at + '><small>' + (n + 1) + '</small></div>';
+    return '<button class="day has' + now + '" data-day="' + d + '"' + at + ' aria-label="' + dayName(d) + ': ' + money({}, sums[d]) + ', ' + l.length + ' receipt' + (l.length > 1 ? 's' : '') + '"><i style="opacity:' + (0.08 + 0.27 * Math.max(0, sums[d]) / top).toFixed(2) + '"></i><small>' + (n + 1) + '</small><b>' + (l.some(i => i.total != null) ? short(sums[d]) : '—') + '</b></button>';
+  }).join('');
+  return '<div class="sect" style="margin:0 0 26px"><h2>Day by day</h2><p class="fine">What you spent each day, in ' + esc(BC()) + '. Choose a day to see its receipts.</p><div class="cal">' + week + cells + '</div></div>';
 }
 
 /* ---------- home: this month at a glance ---------- */
@@ -414,6 +436,21 @@ async function drawHome(){
 // Shops the user said are not monthly bills, kept in this browser only.
 const noBillKey = () => 'rs:nobill:' + user.email;
 function notBills(){ try { return JSON.parse(localStorage.getItem(noBillKey())) || [] } catch(e){ return [] } }
+// First steps for a new account. They disappear once done, or when the user hides them.
+const startKey = () => 'rs:started:' + user.email;
+function firstSteps(d){
+  try { if (localStorage.getItem(startKey())) return '' } catch(e){}
+  const steps = [
+    [d.incomes.length, 'Add your income', 'So you can see what is left to spend.', 'income'],
+    [items.length, 'Add your first receipt', 'Take a photo, choose a file, or give a pile of them to Buddy.', 'receipt'],
+    [Object.keys({ ...bud.limits, ...bud.cat_limits }).length, 'Set a budget', 'You get a warning at 80% and when it is used up.', 'budget'],
+    [bills.length, 'Add a monthly bill', 'Rent, electricity or phone, so a due date never surprises you.', 'bill']
+  ], done = steps.filter(s => s[0]).length;
+  if (done === steps.length) return '';
+  return '<div class="sect" style="margin:0 0 22px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Getting started</h2><span class="fine">' + done + ' of ' + steps.length + ' done <button class="link" id="sHide">Hide</button></span></div><div class="stack">' +
+    steps.map(s => '<div class="bill"><div><b>' + s[1] + '</b><span class="fine">' + s[2] + '</span></div>' + (s[0] ? '<span class="tag ok">Done</span>' : '<span></span><div class="acts"><button class="btn sm" data-step="' + s[3] + '" aria-label="' + s[1] + '">Start</button></div>') + '</div>').join('') +
+    '</div><p class="fine" style="margin-top:8px">Not sure where to begin? <button class="link" id="sAsk">Ask Buddy to set it up with you</button></p></div>';
+}
 function showHome(){
   const c = $('#content'), d = plan, name = new Date().toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), rev = items.filter(needsReview).length;
   const also = Object.entries(d.not_included_no_exchange_rate).map(([cur, v]) => money({ cur }, v)).join(' and ');
@@ -421,24 +458,40 @@ function showHome(){
   const used = d.income ? Math.min(100, (d.spent + d.bills_to_pay + d.put_into_goals) / d.income * 100) : 0, over = d.left < 0;
   const seem = d.looks_like_bills.filter(x => !notBills().includes(x.name.toLowerCase()));
   const heading = d.income ? d.forecast - d.income + d.put_into_goals : 0;
-  let h = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + billStrip() +
+  const steps = firstSteps(d);
+  let h = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + steps + billStrip() +
     (rev ? '<div class="row"><span class="tag rev">' + rev + ' receipt' + (rev > 1 ? 's need' : ' needs') + ' review</span><button class="btn ghost sm" id="oRev">Check now</button></div>' : '') +
     '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') +
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
     (d.income ? '<div class="btrack" role="progressbar" aria-label="Income used" aria-valuenow="' + Math.round(used) + '"><i style="width:' + used + '%' + (over ? ';background:var(--bad)' : used >= 80 ? ';background:var(--warn)' : '') + '"></i></div><p class="lead">' + (over ? 'Your spending and bills are ' + money({}, -d.left) + ' more than your income this month.' : 'You can spend about <b>' + about(d.left_per_day) + ' a day</b> and still pay every bill.') + '</p>'
-      : '<div class="bill"><div><b>How much money comes in each month?</b><span class="fine">Add your income to see what you have left after spending and bills.</span></div><span></span><div class="acts"><button class="btn sm" data-new>Add income</button></div></div>');
+      : steps ? '' : '<div class="bill"><div><b>How much money comes in each month?</b><span class="fine">Add your income to see what you have left after spending and bills.</span></div><span></span><div class="acts"><button class="btn sm" data-new>Add income</button></div></div>');
   if (d.spent || d.bills_to_pay) h += '<div class="sect"><h2>Where this month is heading</h2><p style="margin:0">If you go on like this, you will have spent about <b>' + about(d.forecast) + '</b> by the end of the month' +
     (!d.income ? '.' : heading > 0 ? (d.put_into_goals ? '. Together with your savings, that is ' : '. That is ') + about(heading) + ' more than your income.' : ', which fits your income.') + '</p><p class="fine" style="margin-top:4px">' + (d.based_on_months.length ? 'An estimate from this month’s spending, earlier months and the bills still to come.' : 'A rough guess for now. It gets better once there are earlier months to compare with.') + '</p>' +
     (d.budgets_at_risk.length ? '<div class="stack" style="margin-top:12px">' + d.budgets_at_risk.map(x => { const now = x.spent > x.limit; return '<div class="bill"><div><b>' + esc(KINDS.cat.label(x.category)) + '</b><span class="fine">' + money({}, x.spent) + ' spent of ' + money({}, x.limit) + (now ? '' : ', heading for ' + about(x.forecast)) + '</span></div><span class="tag ' + (now ? 'dup' : 'rev') + '">' + (now ? 'Over budget' : 'May go over') + '</span></div>' }).join('') + '</div><button class="btn ghost sm" id="oBud" style="margin-top:10px">See budgets</button>' : '') + '</div>';
+  if (d.stands_out.length) h += '<div class="sect"><h2>What stands out</h2><ul class="out">' + d.stands_out.map(x => '<li class="' + (x.kind === 'less' ? 'good' : '') + '">' + esc(x.text) + '</li>').join('') + '</ul></div>';
+  if (d.owed_to_you.length) h += '<div class="sect"><h2>Owed to you</h2><p class="fine">From bills you split. It isn’t counted in your spending.</p><div class="stack" style="margin-top:10px">' + d.owed_to_you.map((p, n) => '<div class="bill"><div><b>' + esc(p.name) + '</b><span class="fine">For ' + esc([...new Set(p.for.map(x => x.vendor || 'a receipt'))].slice(0,3).join(', ')) + (p.for.length > 3 ? ' and more' : '') + '</span></div><span class="num">' + money({ cur: p.currency }, p.amount) + '</span><div class="acts"><button class="btn sm" data-back="' + n + '" aria-label="' + esc(p.name) + ' paid you back">Paid back</button></div></div>').join('') + '</div></div>';
+  if (d.warranties_ending.length) h += '<div class="sect"><h2>Warranty or return ends soon</h2><div class="stack" style="margin-top:10px">' + d.warranties_ending.map(x => '<div class="bill"><div><b>' + esc(x.vendor || 'Unnamed') + '</b><span class="fine">Until ' + dayName(x.until) + '</span></div><span class="tag rev">' + (x.days_left > 1 ? x.days_left + ' days left' : x.days_left ? 'Ends tomorrow' : 'Ends today') + '</span><div class="acts"><button class="btn ghost sm" data-open="' + x.receipt_id + '" aria-label="Open the receipt from ' + esc(x.vendor || 'Unnamed') + '">Open</button></div></div>').join('') + '</div></div>';
   if (seem.length) h += '<div class="sect"><h2>These look like monthly bills</h2><p class="fine">Add them to see them coming and have them counted before you pay.</p><div class="stack" style="margin-top:10px">' + seem.map((x, n) => '<div class="bill"><div><b>' + esc(x.name) + '</b><span class="fine">About ' + about(x.about) + ', ' + x.months + ' months in a row, around day ' + x.due_day + '</span></div><span></span><div class="acts"><button class="btn sm" data-yes="' + n + '">Add as a bill</button><button class="btn ghost sm" data-no="' + n + '">Not a bill</button></div></div>').join('') + '</div></div>';
   if (d.incomes.length) h += '<div class="sect"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Income</h2><button class="btn ghost sm" data-new>Add income</button></div><div class="stack">' + d.incomes.map(i => '<div class="bill"><div><b>' + esc(i.name) + '</b><span class="fine">' + (i.month ? 'Only ' + i.month : 'Every month') + '</span></div><span class="num">' + money({}, i.amount) + '</span><div class="acts"><button class="btn ghost sm" data-in="' + i.id + '" aria-label="Edit ' + esc(i.name) + '">Edit</button></div></div>').join('') + '</div>' + (sharing() ? '<p class="fine" style="margin-top:8px">Only you see your income. Spending and bills are the whole household’s.</p>' : '') + '</div>';
-  if (!items.length) h += '<div class="empty"><b>No receipts yet</b><br>Scan one with the camera, drop a photo, or hand a pile of bills to Buddy.</div>';
+  if (!items.length && !steps) h += '<div class="empty"><b>No receipts yet</b><br>Scan one with the camera, drop a photo, or hand a pile of bills to Buddy.</div>';
   c.innerHTML = h;
   c.querySelectorAll('[data-new]').forEach(b => b.onclick = () => openIncome({ name: '', amount: null, month: null }));
   c.querySelectorAll('[data-in]').forEach(b => b.onclick = () => openIncome(d.incomes.find(i => i.id === +b.dataset.in)));
   c.querySelectorAll('[data-yes]').forEach(b => b.onclick = () => openBill(seem[b.dataset.yes]));
   c.querySelectorAll('[data-no]').forEach(b => b.onclick = () => { try { localStorage.setItem(noBillKey(), JSON.stringify([...notBills(), seem[b.dataset.no].name.toLowerCase()])) } catch(e){} showHome() });
   const on = (id, f) => { if ($(id)) $(id).onclick = f };
+  c.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const i = items.find(x => x.id === +b.dataset.open); if (i) openItem(i) });
+  c.querySelectorAll('[data-back]').forEach(b => b.onclick = async () => {
+    const p = d.owed_to_you[b.dataset.back];
+    if (!confirm('Did ' + p.name + ' pay you back all of ' + money({ cur: p.currency }, p.amount) + '? To record only some of it, open the receipt.')) return;
+    b.disabled = true;
+    try { await api('/api/receipts/settle', 'POST', { name: p.name, currency: p.currency }); await load(); if (user) { draw(); toast(p.name + ' has paid you back.') } }
+    catch(e){ if (user) { b.disabled = false; toast('Not saved. ' + e.message) } }
+  });
+  const start = { income: () => openIncome({ name: '', amount: null, month: null }), receipt: () => $('#bUp').click(), budget: () => go('bud'), bill: () => openBill({ name: '', amount: null, category: 'Other', payment: '', due_day: 1 }) };
+  c.querySelectorAll('[data-step]').forEach(b => b.onclick = start[b.dataset.step]);
+  on('#sHide', () => { try { localStorage.setItem(startKey(), '1') } catch(e){} showHome() });
+  on('#sAsk', () => { openChat(true); sendChat('Help me set up my budget step by step.') });
   on('#billGo', () => go('bills')); on('#oBud', () => go('bud')); on('#oRev', () => { flt = { ...NO_FILTER, st: 'rev' }; go('list') });
 }
 function openIncome(i){
@@ -525,6 +578,8 @@ function openItem(i){
     '<div class="two"><label class="f"><span>Category</span><select id="eC">' + CATS.map(c => '<option ' + (c === i.cat ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' + f('payment') + '<span>Paid by</span><select id="eP">' + PAYS.map(p => '<option value="' + p + '" ' + (p === i.pay ? 'selected' : '') + '>' + (p || 'Not shown') + '</option>').join('') + '</select></label></div>' +
     '<div class="two"><label class="f"><span>Tags, with commas between</span><input id="eG" maxlength="320" placeholder="office, warranty" value="' + esc((i.tags || []).join(', ')) + '"></label><label class="f"><span>Currency symbol</span><input id="eU" maxlength="4" value="' + esc(i.cur) + '"></label></div>' +
     '<div class="f"><span class="fine">Items</span><div id="eI"></div><div class="row" style="margin:6px 0 0"><button type="button" class="btn ghost sm" id="eA">Add an item</button><span class="fine" id="eM" role="status"></span></div></div>' +
+    '<div class="f" style="margin-top:14px"><span class="fine">Split with others</span><div id="eS"></div><datalist id="eSs">' + people().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist><div class="row" style="margin:6px 0 0"><button type="button" class="btn ghost sm" id="eSa">Split with someone</button><button type="button" class="link" id="eSe">Split equally</button></div><p class="fine" id="eSm" role="status" style="margin-top:6px"></p></div>' +
+    '<label class="f"><span>Warranty or return until</span><input id="eK" type="date" value="' + esc(i.keep || '') + '"></label><div class="row" style="margin:-6px 0 0;gap:2px"><span class="fine">From the bill’s date:</span>' + [['30 days', 30], ['1 year', 0, 1], ['2 years', 0, 2]].map(x => '<button type="button" class="link" data-keep="' + x.slice(1).join() + '">' + x[0] + '</button>').join('') + '</div>' +
     '<label class="f"><span>Note</span><textarea id="eN" maxlength="1000">' + esc(i.note) + '</textarea></label>' +
     '<div class="row" style="margin-top:14px"><button class="btn" id="sv">Save</button><button class="btn ghost" id="cl">Close</button><button class="btn danger" id="dl" style="margin-left:auto">Delete</button></div></div></div>';
   const close = () => { m.hidden = true; m.innerHTML = ''; draw() };
@@ -538,14 +593,39 @@ function openItem(i){
     const l = lines().filter(x => x.amount != null), sum = l.reduce((a,x) => a + x.amount, 0), tot = $('#eT').value, off = (+tot || 0) - sum, cu = { cur: $('#eU').value.trim() };
     $('#eM').textContent = !l.length || tot === '' ? '' : Math.min(Math.abs(off), Math.abs(off - $('#eX').value)) < 1 ? 'Items match the total.' : 'Items add up to ' + money(cu, sum) + ', the total is ' + money(cu, tot) + '.';
   };
-  (i.items || []).forEach(x => line(x)); check();
+  (i.items || []).forEach(x => line(x));
+  const person = (s = { name: '', amount: null, paid: false }) => {
+    $('#eS').insertAdjacentHTML('beforeend', '<div class="item who"><input data-s="name" maxlength="60" list="eSs" autocomplete="off" placeholder="Name" aria-label="Name" value="' + esc(s.name) + '"><input data-s="amount" type="number" min="0.01" step="0.01" placeholder="Owes you" aria-label="What they owe you" value="' + (s.amount ?? '') + '"><label class="check"><input data-s="paid" type="checkbox"' + (s.paid ? ' checked' : '') + '>Paid back</label><button type="button" class="link" aria-label="Remove person">✕</button></div>');
+    $('#eS').lastChild.querySelector('button').onclick = e => { e.target.parentNode.remove(); shares() };
+  };
+  const rowsS = () => [...document.querySelectorAll('#eS .who')].map(r => { const v = k => r.querySelector('[data-s=' + k + ']'); return { name: v('name').value.trim(), amount: +v('amount').value || 0, paid: v('paid').checked } });
+  const shares = () => {
+    const l = rowsS(), left = share({ total: $('#eT').value, splits: l });
+    $('#eSe').hidden = !l.length;
+    $('#eSm').textContent = !l.length ? '' : left < -0.004 ? 'Together they owe more than the total.' : 'Your share is ' + money({ cur: $('#eU').value.trim() }, left) + '. Only this counts in your budgets.';
+  };
+  const changed = () => { check(); shares() };
+  (i.splits || []).forEach(s => person(s)); changed();
+  $('#eSa').onclick = () => { person(); shares(); $('#eS').lastChild.firstChild.focus() };
+  $('#eSe').onclick = () => { // rounded down, so any odd cent stays with the user
+    const l = document.querySelectorAll('#eS [data-s=amount]'), each = Math.floor(Math.round(+$('#eT').value * 100) / (l.length + 1)) / 100;
+    if (!(each > 0)) { toast('Fill in the total first.'); return }
+    l.forEach(x => x.value = each); shares();
+  };
+  $('#eS').oninput = shares;
+  m.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => {
+    const [days, years = 0] = b.dataset.keep.split(',').map(Number), [y, mo, d] = ($('#eD').value || today()).split('-').map(Number);
+    $('#eK').value = new Date(Date.UTC(y + years, mo - 1, d + days)).toISOString().slice(0,10);
+  });
   $('#eA').onclick = () => { line(); $('#eI').lastChild.firstChild.focus() };
-  $('#eI').oninput = $('#eT').oninput = $('#eX').oninput = $('#eU').oninput = check;
+  $('#eI').oninput = $('#eT').oninput = $('#eX').oninput = $('#eU').oninput = changed;
   $('#cl').onclick = close; m.onclick = e => { if (e.target === m) close() };
   $('#sv').onclick = async () => {
     const num = s => $(s).value === '' ? null : +$(s).value;
-    const next = { ...i, date: $('#eD').value, vendor: $('#eV').value.trim(), total: num('#eT'), tax: num('#eX'), cat: $('#eC').value, pay: $('#eP').value, cur: $('#eU').value.trim() || BC(), note: $('#eN').value.trim(), items: lines(), tags: $('#eG').value.split(',').map(t => t.trim()).filter(Boolean), reviewed: true };
+    const next = { ...i, date: $('#eD').value, vendor: $('#eV').value.trim(), total: num('#eT'), tax: num('#eX'), cat: $('#eC').value, pay: $('#eP').value, cur: $('#eU').value.trim() || BC(), note: $('#eN').value.trim(), items: lines(), keep: $('#eK').value, splits: rowsS().filter(s => s.name || s.amount), tags: $('#eG').value.split(',').map(t => t.trim()).filter(Boolean), reviewed: true };
     if (next.tags.length > 10 || next.tags.some(t => t.length > 30)) { toast('Use up to 10 tags of up to 30 characters each.'); return }
+    if (next.splits.some(s => !s.name || !(s.amount > 0))) { toast('Give everyone you split with a name and an amount.'); return }
+    if (share(next) < -0.004) { toast('The others owe more than the total. Change their amounts.'); return }
     $('#sv').disabled = true;
     try {
       const saved = i.id ? fromApi(await api('/api/receipts/' + i.id, 'PUT', toApi(next))) : i.bill ? await payBill(i.bill, next) : await create(next);
@@ -713,6 +793,7 @@ function drawAcc(){
     (shared ? '' : '<form id="hJoin"><label class="f"><span>Have a code from someone else?</span><input id="hIn" required maxlength="100" autocomplete="off" placeholder="Paste it here"></label><button class="btn ghost">Join their household</button></form>') + '</div>' +
     (matchMedia('(display-mode:standalone)').matches ? '' : '<div class="sect"><h2>Install as an app</h2><p class="fine">Put Budget Buddy on your home screen or desktop, in a window of its own. ' + (installer ? '' : 'In Chrome or Edge, choose Install from the browser’s menu. On an iPhone, tap Share, then Add to Home Screen.') + '</p>' + (installer ? '<button class="btn sm" id="pwa" style="margin-top:10px">Install</button>' : '') + '</div>') +
     '<div class="sect"><h2>Change password</h2><form id="wForm"><input type="email" autocomplete="username" value="' + esc(acct.email) + '" hidden><div class="two"><label class="f"><span>Current password</span><input id="wOld" type="password" required autocomplete="current-password"></label><label class="f"><span>New password (6+ characters)</span><input id="wNew" type="password" required minlength="6" maxlength="200" autocomplete="new-password"></label></div><button class="btn ghost sm">Change password</button><p class="fine" style="margin-top:8px">This signs you out on your other devices.</p></form></div>' +
+    '<div class="sect"><h2>Download everything</h2><p class="fine">One ZIP file with a spreadsheet of your receipts, all photos, and your budgets, bills, goals and income. Keep it as your own backup.</p><a class="btn ghost sm" id="bZip" href="' + API_BASE + '/api/backup" download style="margin-top:10px">Download backup</a></div>' +
     '<div class="sect"><h2>Delete account</h2><p class="fine">Removes your account with all its receipts, photos, bills, budgets and goals. This cannot be undone.' + (me.owner && shared ? ' It also ends the household for everyone.' : '') + '</p><button class="btn danger sm" id="xAcc" style="margin-top:10px">Delete my account</button></div>';
   // Each action answers with the new account state; sharing changes which receipts are visible.
   const act = async (path, method, body, done) => {
@@ -735,7 +816,7 @@ function drawAcc(){
     e.preventDefault(); const f = e.target;
     try { await api('/api/account/password', 'POST', { password: $('#wOld').value, new: $('#wNew').value }); f.reset(); toast('Password changed.') } catch(err){ if (user) toast(err.message) }
   };
-  $('#xAcc').onclick = () => openForm('Delete your account', '<p class="fine">Everything in this account is removed for good. You may want to export your receipts first.</p><label class="f"><span>Your password</span><input id="xP" type="password" required autocomplete="current-password"></label><div class="row" style="margin:14px 0 0"><button class="btn danger">Delete for good</button><button type="button" class="btn ghost" data-x>Cancel</button></div>',
+  $('#xAcc').onclick = () => openForm('Delete your account', '<p class="fine">Everything in this account is removed for good. You may want to download a backup first.</p><label class="f"><span>Your password</span><input id="xP" type="password" required autocomplete="current-password"></label><div class="row" style="margin:14px 0 0"><button class="btn danger">Delete for good</button><button type="button" class="btn ghost" data-x>Cancel</button></div>',
     async () => { await api('/api/account/delete', 'POST', { password: $('#xP').value }); signedOut('Your account was deleted.') });
   if ($('#hInv')) $('#hInv').onclick = async () => {
     try { invite = await api('/api/household/invite', 'POST'); drawAcc(); $('#hCode').select() } catch(e){ if (user) toast(e.message) }
@@ -757,7 +838,7 @@ function drawAcc(){
 function exportCSV(list){
   // A leading ' stops spreadsheets from running text such as =HYPERLINK(...) as a formula.
   const q = v => '"' + (typeof v === 'string' ? v.replace(/^(?=[=+\-@])/, "'") : String(v ?? '')).replace(/"/g, '""') + '"';
-  const csv = ['Date,Vendor,Total,Tax,Currency,Category,Payment,Status,Tags,Note,Items'].concat(list.map(i => [i.date, i.vendor, i.total, i.tax, i.cur, i.cat, i.pay, needsReview(i) ? 'Needs review' : isDup(i) ? 'Possible duplicate' : 'OK', i.tags.join(', '), i.note, i.items.map(x => x.name + (x.qty === 1 ? '' : ' x' + x.qty) + (x.amount == null ? '' : ' ' + x.amount)).join('; ')].map(q).join(','))).join('\n');
+  const csv = ['Date,Vendor,Total,Tax,Currency,Category,Payment,Status,Tags,Note,Items,My share,Warranty until'].concat(list.map(i => [i.date, i.vendor, i.total, i.tax, i.cur, i.cat, i.pay, needsReview(i) ? 'Needs review' : isDup(i) ? 'Possible duplicate' : 'OK', i.tags.join(', '), i.note, i.items.map(x => x.name + (x.qty === 1 ? '' : ' x' + x.qty) + (x.amount == null ? '' : ' ' + x.amount)).join('; '), i.total == null ? '' : Math.round(share(i) * 100) / 100, i.keep].map(q).join(','))).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
   a.download = 'receipts.csv'; a.click();

@@ -9,7 +9,7 @@ import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import AfterValidator, BaseModel, Field, WithJsonSchema, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, WithJsonSchema, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "applicat
 MAX_BYTES = 3 * 1024 * 1024  # Vercel takes 4.5 MB in one request, and base64 adds a third
 TRASH_DAYS = 30
 MAX_TAGS = 10
+MAX_SPLITS = 20
 
 router = APIRouter(prefix="/api")
 Amount = Annotated[float, Field(ge=-MAX_AMOUNT, le=MAX_AMOUNT, allow_inf_nan=False)]
@@ -52,6 +53,19 @@ class Item(BaseModel):
     amount: Amount | None = None
 
 
+class Split(BaseModel):
+    """Someone's part of a bill that the user paid."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    amount: Limit
+    paid: bool = Field(False, description="true once they have paid it back")
+
+
+def check_splits(total: float | None, splits: list[Split]) -> None:
+    if splits and (total is None or sum(s.amount for s in splits) > total + 0.005):
+        raise ValueError("the parts of other people add up to more than the total")
+
+
 class ReceiptIn(BaseModel):
     date: dt.date | None = None
     vendor: str = Field("", max_length=200)
@@ -66,6 +80,8 @@ class ReceiptIn(BaseModel):
     tags: list[Annotated[str, Field(max_length=30)]] = Field([], max_length=MAX_TAGS)
     items: list[Item] = Field([], max_length=MAX_ITEMS)
     unsure: list[Unsure] = Field([], max_length=len(UNSURE))
+    keep_until: dt.date | None = None
+    splits: list[Split] = Field([], max_length=MAX_SPLITS)
 
     @field_validator("tags")
     @classmethod
@@ -74,14 +90,19 @@ class ReceiptIn(BaseModel):
             raise ValueError("tags cannot contain commas")
         return list({t.strip().lower(): t.strip() for t in v if t.strip()}.values())
 
+    @model_validator(mode="after")
+    def fair(self):
+        check_splits(self.total, self.splits)
+        return self
+
     def columns(self) -> dict:
         # Once the user has checked a receipt, nothing on it is unsure any more.
-        return {**self.model_dump(exclude={"image"}), "tags": ",".join(self.tags), "items": items_text(self.items),
+        return {**self.model_dump(exclude={"image"}), "tags": ",".join(self.tags), "items": json_list(self.items), "splits": json_list(self.splits),
                 "unsure": "" if self.reviewed else ",".join(dict.fromkeys(self.unsure))}
 
 
-def items_text(items: list[Item]) -> str | None:
-    return json.dumps([i.model_dump() for i in items], ensure_ascii=False) if items else None
+def json_list(rows: list[BaseModel]) -> str | None:
+    return json.dumps([x.model_dump() for x in rows], ensure_ascii=False) if rows else None
 
 
 class ReceiptNew(ReceiptIn):
@@ -141,6 +162,8 @@ def receipt_out(r: Receipt) -> dict:
         "tags": r.tags.split(",") if r.tags else [],
         "items": json.loads(r.items) if r.items else [],
         "unsure": r.unsure.split(",") if r.unsure else [],
+        "keep_until": r.keep_until,
+        "splits": json.loads(r.splits) if r.splits else [],
         "pdf": r.image_type == "application/pdf",
         "image": f"/api/receipts/{r.id}/image?v={int(r.created_at.timestamp())}" if r.image_type else None,
     }
@@ -241,6 +264,32 @@ def bulk(body: Bulk, user: CurrentUser, db: Db):
             r.deleted_at = utcnow() if body.action == "delete" else None
     db.commit()
     return [receipt_out(r) for r in rows]
+
+
+class Settle(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    currency: Currency
+
+
+def settle_with(db: Session, user: User, name: str, currency: str) -> list[Receipt]:
+    """Mark everything this person owes the user in this currency as paid back."""
+    done = []
+    for r in db.scalars(select(Receipt).where(Receipt.user_id == user.id, Receipt.deleted_at.is_(None), Receipt.currency == currency,
+                                              Receipt.splits.is_not(None)).with_for_update()):
+        splits = json.loads(r.splits)
+        theirs = [s for s in splits if not s["paid"] and s["name"].lower() == name.strip().lower()]
+        if theirs:
+            for s in theirs:
+                s["paid"] = True
+            r.splits = json.dumps(splits, ensure_ascii=False)
+            done.append(r)
+    db.commit()
+    return done
+
+
+@router.post("/receipts/settle")
+def settle(body: Settle, user: CurrentUser, db: Db):
+    return {"receipts": len(settle_with(db, user, body.name, body.currency))}
 
 
 @router.post("/receipts", status_code=201)

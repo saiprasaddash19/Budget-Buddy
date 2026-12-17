@@ -3,11 +3,17 @@
 import json
 from collections import defaultdict
 
-from .db import User
+from .db import Receipt, User
 
 
 def money(currency: str, v) -> str:
     return "no amount" if v is None else f"{currency}{float(v):,.2f}"
+
+
+def share(r: Receipt) -> float | None:
+    """What a receipt cost the user: the total without what others owe, paid back or not."""
+    others = sum(s["amount"] for s in json.loads(r.splits)) if r.splits else 0
+    return None if r.total is None else round(float(r.total) - others, 2)
 
 
 class Totals:

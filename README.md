@@ -20,7 +20,12 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Review sheet with the receipt image beside editable fields
 - Monthly bills (rent, electricity, subscriptions) with due dates, overdue warnings and one-step "Record payment"
 - Search, filter and sort receipts
-- Monthly summary by category, payment method and vendor, compared with the month before
+- Monthly summary by category, payment method and vendor, compared with the month before, with a calendar of what you spent each day
+- **Split a bill** with others: only your own share counts in your budgets, and the home page shows who still owes you
+- **Warranty and return dates** on receipts, with a reminder on the home page 30 days before they end
+- **What stands out:** price rises, unusually large purchases and spending that differs from earlier months
+- **Download everything** as one ZIP file: a spreadsheet, all photos, and your budgets, bills, goals and income
+- First steps on the home page for new accounts
 - Monthly budgets per payment method and per category, with 80% / 100% alerts and reminders
 - Trash with Undo: deleted receipts can be restored for 30 days
 - Select several receipts to set their category or payment method, add a tag, or delete them
@@ -49,7 +54,8 @@ bill-to-receipt-organizer/
 │   │   ├── receipts.py   Receipts and budgets API
 │   │   ├── bills.py      Monthly bills API
 │   │   ├── goals.py      Savings goals API
-│   │   ├── month.py      Income, forecast and budget suggestions
+│   │   ├── month.py      Income, forecast, budget suggestions and what stands out
+│   │   ├── backup.py     Everything as one ZIP file
 │   │   ├── money.py      Totals in several currencies
 │   │   ├── gemini.py     Calls to Google Gemini
 │   │   ├── assistant.py  Buddy, the chatbot
@@ -241,4 +247,4 @@ Tests use a temporary SQLite file. Set `TEST_DATABASE_URL` to run them against a
 
 ## Privacy
 
-Accounts, receipts and photos are stored in your Supabase database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to Google Gemini, and so are your messages to Buddy with the receipts, income, bills, budgets and goals it looks up to answer. With a free key, Google may use what it is sent to improve its products; with a paid key it doesn't (see https://ai.google.dev/gemini-api/terms). The chat and its files stay in your database until you start a new chat. Export your receipts to CSV now and then as a backup.
+Accounts, receipts and photos are stored in your Supabase database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to Google Gemini, and so are your messages to Buddy with the receipts, income, bills, budgets and goals it looks up to answer. With a free key, Google may use what it is sent to improve its products; with a paid key it doesn't (see https://ai.google.dev/gemini-api/terms). The chat and its files stay in your database until you start a new chat. Download a backup from the account page now and then.

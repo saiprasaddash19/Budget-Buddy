@@ -23,8 +23,8 @@ from sqlalchemy.orm import Session
 from . import bills as bills_api, goals as goals_api, month as month_api, receipts as receipts_api
 from .db import Bill, Budget, CategoryBudget, Goal, Receipt, User, shared_ids, utcnow
 from .extract import CATEGORIES, PAYMENTS
-from .money import Totals, money
-from .receipts import Amount, Category, Currency, Item, Limit, Month, Payment, ReceiptIn, Unsure, items_text, receipt_out
+from .money import Totals, money, share
+from .receipts import Amount, Category, Currency, Item, Limit, Month, Payment, ReceiptIn, Split, Unsure, check_splits, json_list, receipt_out
 
 MANY = 5  # changing more receipts than this at once needs the user's agreement
 Ids = Annotated[list[int], Field(min_length=1, max_length=500)]
@@ -159,7 +159,7 @@ def search(ctx: Context, a: Search):
         rows = sorted((r for r in rows if r.total is not None), key=lambda r: r.total, reverse=high) + [r for r in rows if r.total is None]
     t = Totals(ctx.user)
     for r in rows:
-        t.add(r.currency, r.total)
+        t.add(r.currency, share(r))
     return {"found": t.out(), "showing": min(a.limit, len(rows)), "receipts": [_brief(r) for r in rows[:a.limit]]}, None
 
 
@@ -178,7 +178,7 @@ def summarize(ctx: Context, a: Summary):
     names = dict(ctx.db.execute(select(User.id, User.name).where(User.id.in_(shared_ids(ctx.user)))).all())
     everything, tax, groups = Totals(ctx.user), Totals(ctx.user), defaultdict(lambda: Totals(ctx.user))
     for r in ctx.db.scalars(q):
-        everything.add(r.currency, r.total)
+        everything.add(r.currency, share(r))
         tax.add(r.currency, r.tax)
         if a.group_by == "item":
             for i in json.loads(r.items) if r.items else []:
@@ -186,7 +186,7 @@ def summarize(ctx: Context, a: Summary):
         else:
             key = {"category": r.category, "payment": r.payment or "Not shown", "vendor": r.vendor or "Unnamed",
                    "month": f"{r.date:%Y-%m}" if r.date else "No date", "added_by": names.get(r.user_id)}[a.group_by]
-            groups[key].add(r.currency, r.total)
+            groups[key].add(r.currency, share(r))
     order = sorted(groups.items(), key=(lambda x: x[0]) if a.group_by == "month" else (lambda x: -x[1].total))
     return {"all": everything.out(), "tax": tax.out()["total"], "groups": [{"name": k, **v.out()} for k, v in order[:60]]}, None
 
@@ -213,7 +213,7 @@ def overview(ctx: Context, _: Nothing):
             t = Totals(me)
             for r in month:
                 if getattr(r, key) == getattr(b, key):
-                    t.add(r.currency, r.total)
+                    t.add(r.currency, share(r))
             limit = float(b.monthly_limit)
             budgets.append({"kind": key, "name": getattr(b, key), "monthly_limit": limit, "spent": t.out(), "left": round(limit - t.total, 2)})
     bills = ctx.db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(me))).order_by(Bill.due_day)).all()
@@ -226,6 +226,10 @@ def overview(ctx: Context, _: Nothing):
 
 
 # ---------- receipts ----------
+KEEP = "Last day of the warranty, or of the time to return it. Only when printed or said by the user"
+SPLITS = "What each other person owes the user for this bill, without the user's own part. Only when the user asks to split it"
+
+
 class NewReceipt(Args):
     date: dt.date | None = None
     vendor: str = Field("", max_length=200)
@@ -238,6 +242,8 @@ class NewReceipt(Args):
     note: str = Field("", max_length=1000)
     tags: list[Annotated[str, Field(max_length=30)]] = Field([], max_length=10)
     unsure: list[Unsure] = Field([], max_length=5, description="Fields that were hard to read or ambiguous, so the user is shown what to check")
+    keep_until: dt.date | None = Field(None, description=KEEP)
+    splits: list[Split] = Field([], max_length=receipts_api.MAX_SPLITS, description=SPLITS)
     confidence: float = Field(ge=0, le=1, description="How sure you are of the reading. Below 0.7 asks the user to check it")
 
 
@@ -260,7 +266,11 @@ class AddLocal(Args):
 def add(ctx: Context, a: AddChat | AddLocal):
     made, out = [], []
     for x in a.receipts:
-        body = ReceiptIn(**x.model_dump(exclude={"file", "currency"}), currency=x.currency or ctx.user.currency)
+        try:
+            body = ReceiptIn(**x.model_dump(exclude={"file", "currency"}), currency=x.currency or ctx.user.currency)
+        except ValidationError as e:
+            ctx.db.rollback()
+            raise ToolError(f"Nothing was added. {x.vendor or 'A receipt'}: {e.errors()[0]['msg']}.")
         r = Receipt(user_id=ctx.user.id, **body.columns())
         if x.file is not None:
             r.image_type, r.image = ctx.read_file(x.file)
@@ -285,6 +295,8 @@ class Change(Args):
     payment: Payment | None = None
     note: str | None = Field(None, max_length=1000, description="Replaces the old note")
     items: list[Item] | None = Field(None, max_length=200, description="Replaces all the old items")
+    keep_until: dt.date | None = Field(None, description=KEEP)
+    splits: list[Split] | None = Field(None, max_length=receipts_api.MAX_SPLITS, description=SPLITS + ". Replaces the old list; an empty list ends the split")
     reviewed: bool | None = Field(None, description="true when the user says the details are right")
     add_tags: list[Annotated[str, Field(min_length=1, max_length=30, pattern="^[^,]+$")]] = Field([], max_length=10)
     remove_tags: list[str] = Field([], max_length=10)
@@ -296,7 +308,7 @@ class Change(Args):
         return self
 
     def values(self) -> dict:
-        return {k: v for k, v in self.model_dump(exclude={"ids", "items", "add_tags", "remove_tags"}).items() if v is not None}
+        return {k: v for k, v in self.model_dump(exclude={"ids", "items", "splits", "add_tags", "remove_tags"}).items() if v is not None}
 
 
 def change(ctx: Context, a: Change):
@@ -306,7 +318,14 @@ def change(ctx: Context, a: Change):
             setattr(r, k, v)
         r.unsure = "" if r.reviewed else ",".join(x for x in r.unsure.split(",") if x and x not in a.values())
         if a.items is not None:
-            r.items = items_text(a.items)
+            r.items = json_list(a.items)
+        if a.splits is not None:
+            r.splits = json_list(a.splits)
+        try:
+            check_splits(None if r.total is None else float(r.total), [Split(**s) for s in json.loads(r.splits)] if r.splits else [])
+        except ValueError as e:
+            ctx.db.rollback()
+            raise ToolError(f"Nothing was changed: {e}.")
         tags = {t.lower(): t for t in (r.tags.split(",") if r.tags else [])}
         for t in a.remove_tags:
             tags.pop(t.strip().lower(), None)
@@ -325,7 +344,7 @@ def confirm_change(ctx: Context, a: Change) -> str | None:
     if len(rows) <= MANY:
         return None
     what = [f"{k} to {v if v != '' else 'nothing'}" for k, v in a.values().items()]
-    what += [f"tag {t}" for t in a.add_tags] + [f"without tag {t}" for t in a.remove_tags] + (["new items"] if a.items is not None else [])
+    what += [f"tag {t}" for t in a.add_tags] + [f"without tag {t}" for t in a.remove_tags] + (["new items"] if a.items is not None else []) + (["a new split"] if a.splits is not None else [])
     return f"Change {_n(len(rows))} ({'; '.join(what)}): {_names(rows)}"
 
 
@@ -347,6 +366,18 @@ def restore(ctx: Context, a: Which):
         r.deleted_at = None
     ctx.db.commit()
     return {"restored": [r.id for r in rows]}, f"Restored {_names(rows)}"
+
+
+class PaidBack(Args):
+    name: str = Field(min_length=1, max_length=60)
+    currency: Currency | None = Field(None, description="Leave out for the user's own currency")
+
+
+def paid_back(ctx: Context, a: PaidBack):
+    rows = receipts_api.settle_with(ctx.db, ctx.user, a.name, a.currency or ctx.user.currency)
+    if not rows:
+        raise ToolError(f"{a.name} doesn't owe the user anything in that currency. get_month_plan lists who does.")
+    return {"settled_receipts": [r.id for r in rows]}, f"Marked what {a.name} owed you as paid back"
 
 
 # ---------- bills ----------
@@ -517,12 +548,13 @@ COMMON = [
     Tool("search_receipts", "Find saved receipts and their total. Also gives the ids that other tools need.", Search, search),
     Tool("summarize_spending", "Total spending between two dates, split by category, payment method, vendor, month, single item or the person who added it. Use this for totals instead of adding up receipts yourself.", Summary, summarize, doing="Adding up your spending"),
     Tool("get_bills_budgets_goals", "The user's monthly bills with what is due, budgets with what is left this month, savings goals, currency and exchange rates.", Nothing, overview, doing="Checking your bills and budgets"),
-    Tool("get_month_plan", "This month at a glance: income, money spent, bills still to pay, money left and what that is per day, a forecast for the end of the month, budgets heading over their limit, payments that look like monthly bills, and suggested budgets from past months. Use this for questions about affording something, saving more or making a budget.", Nothing, month_plan, doing="Working out your month"),
+    Tool("get_month_plan", "This month at a glance: income, money spent, bills still to pay, money left and what that is per day, a forecast for the end of the month, budgets heading over their limit, payments that look like monthly bills, suggested budgets from past months, what stands out such as price rises, who still owes the user money for split bills, and warranties that end soon. Use this for questions about affording something, saving more or making a budget.", Nothing, month_plan, doing="Working out your month"),
     Tool("save_income", "Add or change money coming in, such as a salary. Changing one replaces all its fields.", SaveIncome, save_income, doing="Saving your income"),
     Tool("delete_income", "Delete an income.", OneIncome, delete_income, confirm_delete_income, "Deleting the income"),
     Tool("update_receipts", "Change details of saved receipts. Only the fields given are changed, the same way on every id.", Change, change, confirm_change, "Updating receipts"),
     Tool("delete_receipts", "Move receipts to the trash, where they stay for 30 days.", Which, trash, lambda c, a: f"Move {_n(len(set(a.ids)))} to the trash: {_names(_pick(c, a.ids))}", "Deleting receipts"),
     Tool("restore_receipts", "Bring receipts back from the trash.", Which, restore, doing="Restoring receipts"),
+    Tool("mark_paid_back", "Record that a person has paid back everything they owed the user for split bills.", PaidBack, paid_back, doing="Updating who owes you"),
     Tool("save_bill", "Add or change a bill that comes every month, such as rent. Changing one replaces all its fields.", SaveBill, save_bill, doing="Saving the bill"),
     Tool("record_bill_payment", "Mark a monthly bill as paid for this month. Give receipt_id if its receipt is already saved; otherwise a receipt is made.", PayBill, pay_bill, doing="Recording the payment"),
     Tool("delete_bill", "Delete a monthly bill.", OneBill, delete_bill, confirm_delete_bill, "Deleting the bill"),
