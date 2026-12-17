@@ -1,0 +1,98 @@
+"""Monthly bills with a due day. Paying one stores a receipt and links it to the bill."""
+
+import datetime as dt
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .auth import CurrentUser, Db
+from .db import Bill, User, shared_ids
+from .receipts import Category, Limit, Month, Payment, ReceiptNew, _own as own_receipt, build_receipt, receipt_out
+
+router = APIRouter(prefix="/api/bills")
+
+
+class BillIn(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    amount: Limit | None = None  # empty when it changes every month
+    category: Category = "Other"
+    payment: Payment = ""
+    due_day: int = Field(ge=1, le=31)
+
+
+class BillNew(BillIn):
+    receipt_id: int | None = None  # this month's payment, if it was already saved
+
+
+class BillPayment(BaseModel):
+    month: Month
+    receipt: ReceiptNew
+
+
+def _out(b: Bill) -> dict:
+    return {
+        "id": b.id,
+        "name": b.name,
+        "amount": None if b.amount is None else float(b.amount),
+        "category": b.category,
+        "payment": b.payment,
+        "due_day": b.due_day,
+        "paid_month": b.paid_for,
+        "receipt_id": b.receipt_id,
+    }
+
+
+def _own(db: Session, user: User, bill_id: int, lock: bool = False) -> Bill:
+    q = select(Bill).where(Bill.id == bill_id, Bill.user_id.in_(shared_ids(user)))
+    b = db.scalar(q.with_for_update() if lock else q)
+    if not b:
+        raise HTTPException(404, "Bill not found.")
+    return b
+
+
+@router.get("")
+def list_bills(user: CurrentUser, db: Db):
+    mine = select(Bill).where(Bill.user_id.in_(shared_ids(user))).order_by(Bill.due_day, Bill.id)
+    return [_out(b) for b in db.scalars(mine)]
+
+
+@router.post("", status_code=201)
+def add_bill(body: BillNew, user: CurrentUser, db: Db):
+    b = Bill(user_id=user.id, **body.model_dump(exclude={"receipt_id"}))
+    if body.receipt_id:
+        r = own_receipt(db, user, body.receipt_id)
+        if r.date and f"{r.date:%Y-%m}" == f"{dt.date.today():%Y-%m}":
+            b.paid_month, b.receipt = f"{r.date:%Y-%m}", r
+    db.add(b)
+    db.commit()
+    return _out(b)
+
+
+@router.put("/{bill_id}")
+def update_bill(bill_id: int, body: BillIn, user: CurrentUser, db: Db):
+    b = _own(db, user, bill_id)
+    for k, v in body.model_dump().items():
+        setattr(b, k, v)
+    db.commit()
+    return _out(b)
+
+
+@router.delete("/{bill_id}", status_code=204)
+def delete_bill(bill_id: int, user: CurrentUser, db: Db):
+    db.delete(_own(db, user, bill_id))
+    db.commit()
+
+
+@router.post("/{bill_id}/pay", status_code=201)
+def pay_bill(bill_id: int, body: BillPayment, user: CurrentUser, db: Db):
+    b = _own(db, user, bill_id, lock=True)  # so a double click can't record it twice
+    if b.paid_for == body.month:
+        raise HTTPException(409, "This bill is already paid for the month.")
+    r = build_receipt(user, body.receipt)
+    db.add(r)
+    b.paid_month, b.receipt = body.month, r
+    db.commit()
+    return {"bill": _out(b), "receipt": receipt_out(r)}

@@ -1,0 +1,177 @@
+"""Accounts: argon2 password hashes, server-side sessions in an HttpOnly cookie,
+limits on password guessing, and password reset by email."""
+
+import hashlib
+import secrets
+from datetime import timedelta
+from typing import Annotated
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from . import mail
+from .db import Attempt, LoginSession, PasswordReset, User, get_db, utcnow
+
+COOKIE = "rd_session"
+SESSION_DAYS = 7
+RESET_MINUTES = 30
+WINDOW_MINUTES = 15
+# Failures allowed per window: for one address from one place, from one place, and for one address from anywhere.
+PAIR_LIMIT, IP_LIMIT, EMAIL_LIMIT = 5, 30, 50
+RESET_IP_LIMIT, RESET_EMAIL_LIMIT = 10, 3
+
+router = APIRouter(prefix="/api")
+hasher = PasswordHasher()
+Db = Annotated[Session, Depends(get_db)]
+
+
+class EmailOnly(BaseModel):
+    email: str = Field(max_length=255, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$")
+
+    @field_validator("email")
+    @classmethod
+    def normalise(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class Login(EmailOnly):
+    password: str = Field(min_length=6, max_length=200)
+
+
+class NewPassword(BaseModel):
+    token: str = Field(max_length=100)
+    password: str = Field(min_length=6, max_length=200)
+
+
+class Signup(Login):
+    name: str = Field("", max_length=100)
+
+
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _count(db: Session, who: str) -> int:
+    since = utcnow() - timedelta(minutes=WINDOW_MINUTES)
+    return db.scalar(select(func.count()).where(Attempt.who == digest(who), Attempt.at > since))
+
+
+def _record(db: Session, *whos: str) -> None:
+    db.execute(delete(Attempt).where(Attempt.at <= utcnow() - timedelta(minutes=WINDOW_MINUTES)))
+    db.add_all(Attempt(who=digest(w)) for w in whos)
+    db.commit()
+
+
+def current_user(db: Db, rd_session: Annotated[str | None, Cookie()] = None) -> User:
+    user = rd_session and db.scalar(
+        select(User)
+        .join(LoginSession, LoginSession.user_id == User.id)
+        .where(LoginSession.token_hash == digest(rd_session), LoginSession.expires_at > utcnow())
+    )
+    if not user:
+        raise HTTPException(401, "Please sign in.")
+    return user
+
+
+CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def _start_session(db: Session, user: User, request: Request, response: Response) -> dict:
+    token = secrets.token_urlsafe(32)
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id, LoginSession.expires_at <= utcnow()))
+    db.add(LoginSession(token_hash=digest(token), user_id=user.id, expires_at=utcnow() + timedelta(days=SESSION_DAYS)))
+    db.commit()
+    response.set_cookie(
+        COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=request.url.scheme == "https"
+    )
+    return {"email": user.email, "name": user.name}
+
+
+@router.post("/signup", status_code=201)
+def signup(body: Signup, db: Db, request: Request, response: Response):
+    user = User(
+        email=body.email,
+        name=body.name.strip() or body.email.split("@")[0][:100],
+        password_hash=hasher.hash(body.password),
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        raise HTTPException(409, "That email already has an account. Use Sign in.")
+    return _start_session(db, user, request, response)
+
+
+@router.post("/login")
+def login(body: Login, db: Db, request: Request, response: Response):
+    ip = request.client.host if request.client else ""
+    pair = f"login {body.email} {ip}"
+    limits = {pair: PAIR_LIMIT, f"login-ip {ip}": IP_LIMIT, f"login-email {body.email}": EMAIL_LIMIT}
+    if any(_count(db, who) >= limit for who, limit in limits.items()):
+        raise HTTPException(429, f"Too many attempts. Wait {WINDOW_MINUTES} minutes, or reset your password.")
+    user = db.scalar(select(User).where(User.email == body.email))
+    try:
+        if not user:
+            raise VerifyMismatchError
+        hasher.verify(user.password_hash, body.password)
+    except VerifyMismatchError:
+        _record(db, *limits)
+        raise HTTPException(401, "Email or password is incorrect.")
+    db.execute(delete(Attempt).where(Attempt.who == digest(pair)))
+    return _start_session(db, user, request, response)
+
+
+@router.post("/logout", status_code=204)
+def logout(db: Db, response: Response, rd_session: Annotated[str | None, Cookie()] = None):
+    if rd_session:
+        db.execute(delete(LoginSession).where(LoginSession.token_hash == digest(rd_session)))
+        db.commit()
+    response.delete_cookie(COOKIE)
+
+
+@router.get("/me")
+def me(user: CurrentUser):
+    return {"email": user.email, "name": user.name}
+
+
+@router.post("/forgot", status_code=202)
+def forgot(body: EmailOnly, db: Db, request: Request, tasks: BackgroundTasks):
+    """Email a reset link. The answer is the same whether or not the account exists."""
+    by_ip, by_email = f"reset-ip {request.client.host if request.client else ''}", f"reset-email {body.email}"
+    if _count(db, by_ip) >= RESET_IP_LIMIT:
+        raise HTTPException(429, f"Too many requests. Try again in {WINDOW_MINUTES} minutes.")
+    allowed = _count(db, by_email) < RESET_EMAIL_LIMIT
+    _record(db, by_ip, by_email)
+    user = db.scalar(select(User).where(User.email == body.email))
+    if user and allowed:
+        token = secrets.token_urlsafe(32)
+        db.execute(delete(PasswordReset).where(PasswordReset.expires_at <= utcnow()))
+        db.add(PasswordReset(token_hash=digest(token), user_id=user.id, expires_at=utcnow() + timedelta(minutes=RESET_MINUTES)))
+        db.commit()
+        # After the # so the token never reaches a server log or another site.
+        link = f"{mail.public_url()}/#reset={token}"
+        tasks.add_task(mail.try_send, user.email, "Reset your Budget Buddy password",
+                       f"Open this link to choose a new password. It works once, for {RESET_MINUTES} minutes:\n\n{link}\n\n"
+                       "If you didn't ask for this, ignore this email. Your password has not changed.")
+    return {"mail_ready": mail.configured()}
+
+
+@router.post("/reset", status_code=204)
+def reset(body: NewPassword, db: Db, request: Request):
+    row = db.scalar(select(PasswordReset).where(
+        PasswordReset.token_hash == digest(body.token), PasswordReset.expires_at > utcnow()).with_for_update())
+    if not row:
+        raise HTTPException(400, "This reset link has expired or was already used. Ask for a new one.")
+    user = db.get(User, row.user_id)
+    user.password_hash = hasher.hash(body.password)
+    # Sign out everywhere, drop other reset links, and lift any lock on this address.
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
+    ip = request.client.host if request.client else ""
+    db.execute(delete(Attempt).where(Attempt.who.in_([digest(f"login-email {user.email}"), digest(f"login {user.email} {ip}")])))
+    db.commit()

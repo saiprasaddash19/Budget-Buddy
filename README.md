@@ -1,11 +1,14 @@
-# Receipt Desk (bill to receipt organizer)
+# Budget Buddy
 
-Snap or upload a receipt or bill, and the AI reads the date, vendor, total, tax, category and payment method. Everything lands in one sheet you can review, summarise by month, budget against, and export to CSV.
+Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, vendor, total, tax, category and payment method. Everything lands in one sheet you can review, summarise by month, budget against, and export to CSV.
 
 ## Features
 
-- **Ask the AI:** a chat on every page. Give it photos or PDFs and it reads and saves them; ask about spending, bills, budgets and goals, or have it make changes. It asks before deleting anything
-- Works from other AI apps too, without an API key
+- **Buddy, the chatbot:** on every page. Give it photos or PDFs and it reads and saves them; ask about your money, budgeting or how the site works, or have it make changes. It asks before deleting anything
+- **Home page for the month:** income, spending, bills still to pay, money left per day, and a forecast for the end of the month
+- **Suggested budgets** worked out from your past spending
+- **Repeating payments** are spotted and can be added as monthly bills
+- Details that were hard to read are highlighted when you check a receipt
 - Accounts, receipts, photos and budgets stored in MySQL
 - Scan with the camera, upload photos or PDF bills, drag and drop, or add manually
 - Notes and tags on receipts, and the single items on each bill
@@ -45,10 +48,13 @@ bill-to-receipt-organizer/
 │   │   ├── receipts.py   Receipts and budgets API
 │   │   ├── bills.py      Monthly bills API
 │   │   ├── goals.py      Savings goals API
-│   │   ├── assistant.py  The chat with the AI
-│   │   ├── tools.py      What the AI can do with your data
-│   │   ├── mcp_server.py Connects other AI apps
-│   │   └── extract.py    AI call, prompt and output validation
+│   │   ├── month.py      Income, forecast and budget suggestions
+│   │   ├── money.py      Totals in several currencies
+│   │   ├── gemini.py     Calls to Google Gemini
+│   │   ├── assistant.py  Buddy, the chatbot
+│   │   ├── tools.py      What Buddy can do with your data
+│   │   ├── mcp_server.py Optional connection for other AI apps
+│   │   └── extract.py    Reading a bill: prompt and output validation
 │   ├── scripts/
 │   │   ├── setup_db.py         Creates the MySQL database and app user
 │   │   ├── seed.py             Loads the sample receipts into a demo account
@@ -62,7 +68,7 @@ bill-to-receipt-organizer/
 │   ├── index.html
 │   ├── css/styles.css
 │   ├── js/app.js
-│   ├── js/chat.js        The chat with the AI
+│   ├── js/chat.js        Buddy, the chatbot
 │   ├── sw.js             Lets the site be installed
 │   ├── manifest.webmanifest
 │   └── icons/
@@ -72,7 +78,7 @@ bill-to-receipt-organizer/
 
 ## Setup (Windows, PowerShell)
 
-You need Python 3.10 or newer, a running MySQL 8 or newer server, and an AI key (only for reading photos on the site and for its chat; everything else works without it).
+You need Python 3.10 or newer, a running MySQL 8 or newer server, and a free Google Gemini key from https://aistudio.google.com/apikey (only for reading photos and for Buddy; everything else works without it).
 
 ```powershell
 cd backend
@@ -82,7 +88,7 @@ Set-ExecutionPolicy -Scope Process Bypass    # this window only; Windows blocks 
 pip install -r requirements.txt
 python -m scripts.setup_db    # asks for your MySQL root password, creates the database and .env
 python -m scripts.seed        # optional: sample receipts in a demo account
-notepad .env                  # paste your AI_API_KEY
+notepad .env                  # paste your GEMINI_API_KEY
 ```
 
 On macOS / Linux use `source .venv/bin/activate`.
@@ -91,7 +97,7 @@ On macOS / Linux use `source .venv/bin/activate`.
 
 ## Sample data
 
-`python -m scripts.seed` creates the account `demo@example.com` with password `demo1234`, holding 17 receipts over four months, five monthly bills, two savings goals and some budgets. The receipts include a duplicate, a blurry photo and a cropped bill, so every status shows up. Running it again resets that account only. Don't load it on a public server, because the password is known.
+`python -m scripts.seed` creates the account `demo@example.com` with password `demo1234`, holding 20 receipts over four months, a monthly income, five monthly bills, two savings goals and some budgets. The receipts include a duplicate, a blurry photo and a cropped bill, so every status shows up. Running it again resets that account only. Don't load it on a public server, because the password is known.
 
 The images in `backend/samples/` can also be uploaded in the app to try the photo reading. To move their dates up to the current month:
 
@@ -101,15 +107,21 @@ python -m scripts.make_samples
 python -m scripts.seed
 ```
 
-## The assistant
+## Buddy, the chatbot
 
-**On the site.** Click "Ask the AI" at the bottom right. Add photos or PDFs (up to 10 at a time, 5 MB each) or type a question. It needs an AI key in `backend/.env`:
+Click "Ask Buddy" at the bottom right. Add photos or PDFs (up to 10 at a time, 5 MB each) or type a question. It needs a Google Gemini key in `backend/.env`:
 
 ```
-AI_API_KEY=your-key-here
+GEMINI_API_KEY=your-key-here
 ```
 
-Restart the server after adding it. Every message and photo is billed to that key. Each person can send 40 messages in 15 minutes, set by `MESSAGE_LIMIT` in `assistant.py`. The assistant only sees what the signed-in person can see, and the app asks before it deletes something or changes more than 5 receipts at once.
+A first key needs no restart. After replacing one, restart the server.
+
+Google limits how much a free key can do per minute and per day, and everyone on the site shares that limit. Free models are sometimes too busy; the app then tries the next one in `GEMINI_MODEL`, so an answer can take up to a minute. Each person can send 40 messages in 15 minutes, set by `MESSAGE_LIMIT` in `assistant.py`. Buddy only sees what the signed-in person can see, and the app asks before it deletes something or changes more than 5 receipts at once.
+
+## Other AI apps (optional)
+
+AI apps on your computer that support MCP can also work with your receipts through `.mcp.json`.
 
 **From a project folder.** No API key is needed, because the AI reads the photos itself. Set the account to use in `backend/.env`:
 
@@ -117,14 +129,14 @@ Restart the server after adding it. Every message and photo is billed to that ke
 MCP_USER=you@example.com
 ```
 
-Then open the project folder in the AI app, approve the `receipt-desk` server when asked, and say for example "Scan every bill in C:\Users\me\Pictures\bills into Receipt Desk". MySQL has to be running; the website does not. On macOS or Linux, change the command in `.mcp.json` to `backend/.venv/bin/python`.
+Then open the project folder in the AI app, approve the `budget-buddy` server when asked, and say for example "Scan every bill in C:\Users\me\Pictures\bills into Budget Buddy". MySQL has to be running; the website does not. On macOS or Linux, change the command in `.mcp.json` to `backend/.venv/bin/python`.
 
 **From a desktop app.** Add this to its MCP settings, with your own path, and restart it:
 
 ```json
 {
   "mcpServers": {
-    "receipt-desk": {
+    "budget-buddy": {
       "command": "C:\\path\\to\\bill-to-receipt-organizer\\backend\\.venv\\Scripts\\python.exe",
       "args": ["-m", "app.mcp_server"],
       "env": { "PYTHONPATH": "C:\\path\\to\\bill-to-receipt-organizer\\backend" }
@@ -194,4 +206,4 @@ Tests use a temporary SQLite file. Set `TEST_DATABASE_URL` to run them against a
 
 ## Privacy
 
-Accounts, receipts and photos are stored in your own MySQL database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to the AI service, and so are your messages to the assistant with the receipts, bills, budgets and goals it looks up to answer. The chat and its files stay in your database until you start a new chat. Back up the `receipt_desk` database regularly (for example with `mysqldump`).
+Accounts, receipts and photos are stored in your own MySQL database. Passwords are saved only as argon2 hashes. A photo being read is also sent, through your backend, to Google Gemini, and so are your messages to Buddy with the receipts, income, bills, budgets and goals it looks up to answer. With a free key, Google may use what it is sent to improve its products; with a paid key it doesn't (see https://ai.google.dev/gemini-api/terms). The chat and its files stay in your database until you start a new chat. Back up the `receipt_desk` database regularly (for example with `mysqldump`).

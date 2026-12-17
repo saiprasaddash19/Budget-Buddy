@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Budget Buddy</title>
+<meta name="description" content="Keep your bills, budgets and savings goals in one place, with a chatbot that reads your receipts.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="theme-color" content="#07232b">
+<script>/* set before the first paint, so the page never flashes the wrong theme */
+document.documentElement.dataset.theme = (() => { try { return localStorage.getItem('rs:theme') } catch (e) {} })() || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
+</script>
+</head>
+<body>
+<div class="bg" id="bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<section id="login">
+  <div class="pitch">
+    <h1>Know where<br>your money goes.</h1>
+    <p>Snap or drop a bill. Budget Buddy reads the date, shop, total, tax and category, and shows how much you have left this month.</p>
+    <ul>
+      <li>Scan with your camera or upload photos</li>
+      <li>Set budgets and see where the month is heading</li>
+      <li>Ask Buddy, the chatbot, anything about your money</li>
+    </ul>
+  </div>
+  <div class="slip"><div class="slip-in">
+    <div class="slip-h">Budget Buddy</div>
+    <div class="dots"></div>
+    <div class="tabs" role="tablist"><button type="button" data-tab="in" class="on">Sign in</button><button type="button" data-tab="up">Create account</button></div>
+    <form id="authForm" autocomplete="on">
+      <label class="f" id="nameRow" hidden><span>Your name</span><input id="aName" autocomplete="name"></label>
+      <label class="f" id="emailRow"><span>Email</span><input id="aEmail" type="email" required autocomplete="email"></label>
+      <label class="f" id="passRow"><span id="passText">Password (6+ characters)</span><input id="aPass" type="password" required minlength="6" autocomplete="current-password"></label>
+      <button class="btn wide" id="aGo">Sign in</button>
+      <p class="msg" id="aMsg" role="alert"></p>
+      <p style="margin:0;text-align:center"><button type="button" class="link" id="aAlt">Forgot your password?</button></p>
+    </form>
+    <div class="dots"></div>
+    <p class="fine">Your account and receipts are saved in this server’s database. Photos you scan, and what you ask Buddy, are also sent to Google Gemini.</p>
+  </div><div class="tear"></div></div>
+</section>
+
+<div id="app" hidden>
+  <header class="bar">
+    <div class="brand">Budget Buddy</div>
+    <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="goals">Goals</button></nav>
+    <button class="btn ghost sm" data-view="acc" id="who"></button>
+    <button class="btn ghost sm" id="theme"></button>
+    <button class="btn ghost sm" id="out">Sign out</button>
+  </header>
+  <main>
+    <aside class="panel">
+      <div class="drop" id="drop"><b>Drop receipts here</b><span class="fine">Photos (JPG, PNG, WebP) or PDF bills, up to 5 MB</span></div>
+      <div class="stack">
+        <button class="btn" id="bCam">Scan with camera</button>
+        <button class="btn ghost" id="bUp">Upload bills</button>
+        <button class="btn ghost" id="bMan">Add manually</button>
+        <button class="btn ghost" id="bCsv">Import a CSV file</button>
+      </div>
+      <input type="file" id="fIn" accept="image/*,application/pdf" multiple hidden>
+      <input type="file" id="fCsv" accept=".csv,text/csv" hidden>
+      <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
+      <ul class="tips"><li>Flat surface, good light, whole receipt in frame.</li><li>Blurry or crumpled photos get flagged for review.</li><li>PDF bills are read too.</li></ul>
+    </aside>
+    <section class="panel" id="content"></section>
+  </main>
+  <button class="btn" id="chatBtn">Ask Buddy</button>
+  <section id="chat" aria-label="Buddy, the chatbot" hidden>
+    <div class="chat-h"><b>Buddy</b><button class="btn ghost sm" id="cNew">New chat</button><button class="btn ghost sm" id="cX" aria-label="Close the chat">✕</button></div>
+    <div id="cLog" role="log" tabindex="0" aria-label="Conversation"></div>
+    <div id="cFiles" hidden></div>
+    <form id="cForm">
+      <textarea id="cText" rows="1" maxlength="8000" placeholder="Ask something, or add your bills" aria-label="Message to Buddy"></textarea>
+      <div class="chat-b"><button type="button" class="btn ghost sm" id="cAdd">Add files</button><button type="button" class="btn ghost sm" id="cCam">Camera</button><button class="btn sm" id="cGo">Send</button></div>
+    </form>
+    <input type="file" id="fChat" accept="image/*,application/pdf" multiple hidden>
+  </section>
+</div>
+
+<div id="modal" class="modal" hidden></div>
+<div id="toast" role="status" hidden></div>
+<div id="report"></div>
+
+<script src="js/app.js"></script>
+<script src="js/chat.js"></script>
+</body>
+</html>

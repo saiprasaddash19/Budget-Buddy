@@ -1,0 +1,243 @@
+"""Database models and connection. MySQL in normal use; any SQLAlchemy URL works.
+
+DATABASE_URL comes from backend/.env, which `python -m scripts.setup_db` writes.
+Tables and any missing columns are created on first use.
+"""
+
+import datetime as dt
+import os
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, inspect, select, text
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy.schema import CreateColumn
+
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+class DatabaseNotConfigured(Exception):
+    pass
+
+
+def utcnow() -> dt.datetime:
+    """Naive UTC, because MySQL DATETIME has no time zone."""
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Binary collation: MySQL's default would treat "josé@" and "jose@" as the same address.
+    email: Mapped[str] = mapped_column(
+        String(255).with_variant(mysql.VARCHAR(255, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"), unique=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    remind_when: Mapped[str] = mapped_column(String(10), default="new")
+    remind_last: Mapped[str] = mapped_column(String(40), default="")
+    email_reminders: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    # Totals, budgets, bills and goals are in this currency.
+    currency: Mapped[str] = mapped_column(String(8), default="₹", server_default="₹")
+    rates: Mapped[str | None] = mapped_column(String(1000))  # JSON: what one unit of another currency is worth
+    # Id of the household's owner, also set on the owner. Empty when not sharing. See account.py.
+    household_id: Mapped[int | None]
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+
+
+class LoginSession(Base):
+    __tablename__ = "sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[dt.datetime]
+
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[dt.datetime]
+
+
+class Invite(Base):
+    __tablename__ = "invites"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[dt.datetime]
+
+
+class Attempt(Base):
+    """Recent failed sign-ins and reset requests, used to slow down guessing."""
+
+    __tablename__ = "attempts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    who: Mapped[str] = mapped_column(String(64), index=True)
+    at: Mapped[dt.datetime] = mapped_column(default=utcnow, index=True)
+
+
+class Receipt(Base):
+    __tablename__ = "receipts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    date: Mapped[dt.date | None] = mapped_column(Date)
+    vendor: Mapped[str] = mapped_column(String(200), default="")
+    total: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    tax: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(8), default="₹")
+    category: Mapped[str] = mapped_column(String(30), default="Other")
+    payment: Mapped[str] = mapped_column(String(10), default="")
+    confidence: Mapped[float] = mapped_column(default=0.0)
+    reviewed: Mapped[bool] = mapped_column(default=False)
+    note: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    items: Mapped[str | None] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON list of lines
+    tags: Mapped[str] = mapped_column(String(400), default="", server_default="")  # comma-separated
+    unsure: Mapped[str] = mapped_column(String(60), default="", server_default="")  # fields that were hard to read, comma-separated
+    deleted_at: Mapped[dt.datetime | None]  # set while the receipt is in the trash
+    image_type: Mapped[str | None] = mapped_column(String(20))
+    # Deferred so listing receipts never pulls the photos. MySQL's plain BLOB stops at 64 KB.
+    image: Mapped[bytes | None] = mapped_column(
+        LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), deferred=True
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    payment: Mapped[str] = mapped_column(String(10), primary_key=True)
+    monthly_limit: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # The last alert shown, so each level fires once per month.
+    alert_month: Mapped[str | None] = mapped_column(String(7))
+    alert_level: Mapped[int | None]
+
+
+class CategoryBudget(Base):
+    __tablename__ = "category_budgets"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    category: Mapped[str] = mapped_column(String(30), primary_key=True)
+    monthly_limit: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    alert_month: Mapped[str | None] = mapped_column(String(7))
+    alert_level: Mapped[int | None]
+
+
+class Bill(Base):
+    __tablename__ = "bills"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    category: Mapped[str] = mapped_column(String(30), default="Other")
+    payment: Mapped[str] = mapped_column(String(10), default="")
+    due_day: Mapped[int]
+    # The last month paid and its receipt. Read them through paid_for.
+    paid_month: Mapped[str | None] = mapped_column(String(7))
+    receipt_id: Mapped[int | None] = mapped_column(ForeignKey("receipts.id", ondelete="SET NULL"))
+    reminded: Mapped[str | None] = mapped_column(String(16))  # last email sent, such as "2026-12:soon"
+    receipt: Mapped[Receipt | None] = relationship(lazy="joined")
+
+    @property
+    def paid_for(self) -> str | None:
+        """The last month paid. A receipt in the trash doesn't count, until it is restored."""
+        return self.paid_month if self.receipt and not self.receipt.deleted_at else None
+
+
+class Goal(Base):
+    __tablename__ = "goals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    target: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    due: Mapped[dt.date | None] = mapped_column(Date)
+    entries: Mapped[list["GoalEntry"]] = relationship(
+        order_by="GoalEntry.date.desc(), GoalEntry.id.desc()", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class GoalEntry(Base):
+    """Money put towards a goal, or taken out when the amount is negative."""
+
+    __tablename__ = "goal_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("goals.id", ondelete="CASCADE"), index=True)
+    date: Mapped[dt.date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class Income(Base):
+    """Money coming in, such as a salary. month is empty when it comes every month."""
+
+    __tablename__ = "incomes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    month: Mapped[str | None] = mapped_column(String(7))
+
+
+class ChatMessage(Base):
+    """The user's conversation with Buddy. Rows are only ever added, because Gemini needs its
+    own earlier steps back unchanged. See assistant.py."""
+
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(10))
+    content: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON list of steps, as sent to Gemini
+    shown: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"))  # JSON, as shown on the page
+
+
+class ChatFile(Base):
+    __tablename__ = "chat_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    media_type: Mapped[str] = mapped_column(String(20))
+    size: Mapped[int]
+    data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), deferred=True)
+
+
+def shared_ids(user: User):
+    """Ids of everyone whose receipts and bills this user can see, for use with in_()."""
+    if not user.household_id:
+        return [user.id]
+    return select(User.id).where(User.household_id == user.household_id)
+
+
+def add_missing_columns(engine) -> None:
+    """Bring tables from an older version up to date. Only ever adds columns, so every
+    new column must be nullable or have a server_default."""
+    have = inspect(engine)
+    with engine.begin() as c:
+        for table in Base.metadata.sorted_tables:
+            names = {x["name"] for x in have.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in names:
+                    c.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {CreateColumn(col).compile(dialect=engine.dialect)}"))
+
+
+@lru_cache(maxsize=1)
+def get_engine():
+    load_dotenv(ENV_FILE)  # read here, so a running server notices setup_db without a restart
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise DatabaseNotConfigured("DATABASE_URL is not set. Run: python -m scripts.setup_db")
+    args = {"connect_timeout": 5} if url.startswith("mysql") else {}
+    engine = create_engine(url, pool_pre_ping=True, pool_recycle=3600, connect_args=args)
+    if engine.dialect.name == "sqlite":  # used by the tests; ignores foreign keys unless told otherwise
+        event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    # Only cached if this succeeds, so the app recovers once MySQL comes up.
+    Base.metadata.create_all(engine)
+    add_missing_columns(engine)
+    return engine
+
+
+def get_db():
+    with Session(get_engine()) as db:
+        yield db

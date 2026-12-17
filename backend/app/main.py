@@ -1,0 +1,98 @@
+"""Budget Buddy server: serves the frontend, accounts, receipts, budgets and /api/extract.
+
+Run from the backend/ folder:
+    uvicorn app.main:app --reload
+"""
+
+import logging
+import mimetypes
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()  # picks up backend/.env
+
+from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from sqlalchemy.exc import InterfaceError, OperationalError  # noqa: E402
+
+from . import account, assistant, auth, bills, gemini, goals, month, receipts, reminders  # noqa: E402
+from .auth import CurrentUser, Db  # noqa: E402
+from .db import DatabaseNotConfigured, get_engine  # noqa: E402
+from .extract import ExtractionError, extract_receipt  # noqa: E402
+from .receipts import ALLOWED_TYPES, MAX_BYTES, check_file  # noqa: E402
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+DB_ERRORS = (DatabaseNotConfigured, OperationalError, InterfaceError)
+log = logging.getLogger("uvicorn.error")
+
+
+def db_problem(e: Exception) -> str:
+    return str(e) if isinstance(e, DatabaseNotConfigured) else f"Cannot use the database: {e.orig}"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        get_engine()
+    except DB_ERRORS as e:
+        log.error(db_problem(e))
+    stop = reminders.start()
+    yield
+    stop.set()
+
+
+app = FastAPI(title="Budget Buddy API", lifespan=lifespan)
+app.include_router(auth.router)
+app.include_router(account.router)
+app.include_router(receipts.router)
+app.include_router(bills.router)
+app.include_router(goals.router)
+app.include_router(month.router)
+app.include_router(assistant.router)
+
+
+async def db_unavailable(_, e: Exception):
+    log.error(db_problem(e))
+    return JSONResponse({"detail": "The database is not available. Check the server log."}, 503)
+
+
+for _error in DB_ERRORS:
+    app.add_exception_handler(_error, db_unavailable)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.post("/api/extract")
+def extract(user: CurrentUser, db: Db, file: UploadFile = File(...)):
+    media_type = file.content_type or "image/jpeg"
+    if media_type not in ALLOWED_TYPES:
+        raise HTTPException(415, f"Unsupported file type: {media_type}")
+    data = file.file.read(MAX_BYTES + 1)
+    check_file(media_type, data)
+    if not gemini.ready():
+        raise HTTPException(503, gemini.NO_KEY)
+    home = user.currency
+    db.close()  # gives the connection back while Gemini reads
+    try:
+        read = extract_receipt(data, media_type)
+        return {**read, "currency": read["currency"] or home}
+    except ExtractionError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        problem = gemini.problem(e)
+        if not problem:
+            raise
+        log.warning("Reading a bill failed: %s", e)
+        raise HTTPException(*problem)
+
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # not known to Windows
+
+# Serve the static frontend at / (mounted last so /api routes win).
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

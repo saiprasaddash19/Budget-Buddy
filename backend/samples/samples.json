@@ -1,0 +1,445 @@
+[
+  {
+    "file": "grocery-01.jpg",
+    "date": "2026-09-06",
+    "vendor": "Green Basket Mart",
+    "total": 1334.55,
+    "tax": 63.55,
+    "currency": "₹",
+    "category": "Food",
+    "payment": "UPI",
+    "confidence": 0.97,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Basmati rice 5kg",
+        "qty": 1,
+        "amount": 540
+      },
+      {
+        "name": "Toor dal 1kg",
+        "qty": 2,
+        "amount": 330
+      },
+      {
+        "name": "Sunflower oil 1L",
+        "qty": 2,
+        "amount": 296
+      },
+      {
+        "name": "Curd 400g",
+        "qty": 3,
+        "amount": 105
+      }
+    ]
+  },
+  {
+    "file": "electricity-01.jpg",
+    "date": "2026-09-12",
+    "vendor": "Brightgrid Power Co.",
+    "total": 1665.52,
+    "tax": 137.52,
+    "currency": "₹",
+    "category": "Electricity",
+    "payment": "UPI",
+    "confidence": 0.98,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Energy charge, 212 units",
+        "qty": 1,
+        "amount": 1378
+      },
+      {
+        "name": "Fixed charge",
+        "qty": 1,
+        "amount": 150
+      }
+    ]
+  },
+  {
+    "file": "pharmacy-01.jpg",
+    "date": "2026-09-21",
+    "vendor": "Wellspring Pharmacy",
+    "total": 614.88,
+    "tax": 65.88,
+    "currency": "₹",
+    "category": "Health",
+    "payment": "Cash",
+    "confidence": 0.91,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Paracetamol 500mg",
+        "qty": 2,
+        "amount": 56
+      },
+      {
+        "name": "Vitamin D3 sachets",
+        "qty": 4,
+        "amount": 248
+      },
+      {
+        "name": "Digital thermometer",
+        "qty": 1,
+        "amount": 245
+      }
+    ]
+  },
+  {
+    "file": "cafe-01.jpg",
+    "date": "2026-10-04",
+    "vendor": "Copper Kettle Cafe",
+    "total": 661.5,
+    "tax": 31.5,
+    "currency": "₹",
+    "category": "Food",
+    "payment": "Card",
+    "confidence": 0.95,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Masala chai",
+        "qty": 2,
+        "amount": 120
+      },
+      {
+        "name": "Veg club sandwich",
+        "qty": 2,
+        "amount": 370
+      },
+      {
+        "name": "Lemon cake",
+        "qty": 1,
+        "amount": 140
+      }
+    ]
+  },
+  {
+    "file": "internet-01.jpg",
+    "date": "2026-10-09",
+    "vendor": "Swiftlane Broadband",
+    "total": 942.82,
+    "tax": 143.82,
+    "currency": "₹",
+    "category": "Internet & phone",
+    "payment": "Card",
+    "confidence": 0.99,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Fibre 200 Mbps, monthly",
+        "qty": 1,
+        "amount": 799
+      }
+    ]
+  },
+  {
+    "file": "cab-01.jpg",
+    "date": "2026-10-17",
+    "vendor": "Zipp Cabs",
+    "total": 352.8,
+    "tax": 16.8,
+    "currency": "₹",
+    "category": "Travel",
+    "payment": "Wallet",
+    "confidence": 0.93,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Base fare",
+        "qty": 1,
+        "amount": 80
+      },
+      {
+        "name": "Distance 14.2 km",
+        "qty": 1,
+        "amount": 256
+      }
+    ]
+  },
+  {
+    "file": "shoes-01.jpg",
+    "date": "2026-11-08",
+    "vendor": "Stride & Sole",
+    "total": 3637.76,
+    "tax": 389.76,
+    "currency": "₹",
+    "category": "Shopping",
+    "payment": "Card",
+    "confidence": 0.96,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Running shoes, size 9",
+        "qty": 1,
+        "amount": 2899
+      },
+      {
+        "name": "Cotton socks 3 pack",
+        "qty": 1,
+        "amount": 349
+      }
+    ]
+  },
+  {
+    "file": "electricity-02.jpg",
+    "date": "2026-11-12",
+    "vendor": "Brightgrid Power Co.",
+    "total": 1424.63,
+    "tax": 117.63,
+    "currency": "₹",
+    "category": "Electricity",
+    "payment": "UPI",
+    "confidence": 0.98,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Energy charge, 178 units",
+        "qty": 1,
+        "amount": 1157
+      },
+      {
+        "name": "Fixed charge",
+        "qty": 1,
+        "amount": 150
+      }
+    ]
+  },
+  {
+    "file": "water-01.pdf",
+    "date": "2026-11-15",
+    "vendor": "Clearspring Water Board",
+    "total": 420.0,
+    "tax": null,
+    "currency": "₹",
+    "category": "Other",
+    "payment": "UPI",
+    "confidence": 0.97,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Water supply, 14 kL",
+        "qty": 1,
+        "amount": 336
+      },
+      {
+        "name": "Sewerage charge",
+        "qty": 1,
+        "amount": 84
+      }
+    ]
+  },
+  {
+    "file": "grocery-02.jpg",
+    "date": "2026-11-23",
+    "vendor": "Green Basket Mart",
+    "total": 1034.25,
+    "tax": 49.25,
+    "currency": "₹",
+    "category": "Food",
+    "payment": "UPI",
+    "confidence": 0.94,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Whole wheat atta 10kg",
+        "qty": 1,
+        "amount": 465
+      },
+      {
+        "name": "Filter coffee 500g",
+        "qty": 1,
+        "amount": 310
+      },
+      {
+        "name": "Eggs, tray of 30",
+        "qty": 1,
+        "amount": 210
+      }
+    ]
+  },
+  {
+    "file": "rent-01.jpg",
+    "date": "2026-12-01",
+    "vendor": "Maple Court Residency",
+    "total": 15700.0,
+    "tax": null,
+    "currency": "₹",
+    "category": "Rent",
+    "payment": "Other",
+    "confidence": 0.97,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Monthly rent",
+        "qty": 1,
+        "amount": 14500
+      },
+      {
+        "name": "Maintenance",
+        "qty": 1,
+        "amount": 1200
+      }
+    ]
+  },
+  {
+    "file": "internet-02.jpg",
+    "date": "2026-12-05",
+    "vendor": "Swiftlane Broadband",
+    "total": 942.82,
+    "tax": 143.82,
+    "currency": "₹",
+    "category": "Internet & phone",
+    "payment": "Card",
+    "confidence": 0.99,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Fibre 200 Mbps, monthly",
+        "qty": 1,
+        "amount": 799
+      }
+    ]
+  },
+  {
+    "file": "electronics-01.jpg",
+    "date": "2026-12-07",
+    "vendor": "Volt & Wire Electronics",
+    "total": 4363.64,
+    "tax": 665.64,
+    "currency": "₹",
+    "category": "Shopping",
+    "payment": "Card",
+    "confidence": 0.95,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Wireless headphones",
+        "qty": 1,
+        "amount": 3299
+      },
+      {
+        "name": "USB-C cable 2m",
+        "qty": 1,
+        "amount": 399
+      }
+    ]
+  },
+  {
+    "file": "restaurant-01.jpg",
+    "date": "2026-12-09",
+    "vendor": "Saffron Table",
+    "total": 1543.5,
+    "tax": 73.5,
+    "currency": "₹",
+    "category": "Food",
+    "payment": "UPI",
+    "confidence": 0.96,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Paneer tikka",
+        "qty": 1,
+        "amount": 320
+      },
+      {
+        "name": "Veg biryani",
+        "qty": 2,
+        "amount": 560
+      },
+      {
+        "name": "Garlic naan",
+        "qty": 4,
+        "amount": 260
+      },
+      {
+        "name": "Sweet lassi",
+        "qty": 3,
+        "amount": 330
+      }
+    ]
+  },
+  {
+    "file": "restaurant-01-again.jpg",
+    "date": "2026-12-09",
+    "vendor": "Saffron Table",
+    "total": 1543.5,
+    "tax": 73.5,
+    "currency": "₹",
+    "category": "Food",
+    "payment": "UPI",
+    "confidence": 0.9,
+    "reviewed": true,
+    "items": [
+      {
+        "name": "Paneer tikka",
+        "qty": 1,
+        "amount": 320
+      },
+      {
+        "name": "Veg biryani",
+        "qty": 2,
+        "amount": 560
+      },
+      {
+        "name": "Garlic naan",
+        "qty": 4,
+        "amount": 260
+      },
+      {
+        "name": "Sweet lassi",
+        "qty": 3,
+        "amount": 330
+      }
+    ]
+  },
+  {
+    "file": "fuel-01-blurry.jpg",
+    "date": "2026-12-11",
+    "vendor": "Highway Star Fuels",
+    "total": 1287.5,
+    "tax": null,
+    "currency": "₹",
+    "category": "Travel",
+    "payment": "Cash",
+    "confidence": 0.42,
+    "reviewed": false,
+    "items": [
+      {
+        "name": "Petrol 12.5 L",
+        "qty": 1,
+        "amount": 1287.5
+      }
+    ]
+  },
+  {
+    "file": "hardware-01-cropped.jpg",
+    "date": "2026-12-13",
+    "vendor": "Nuts & Bolts Hardware",
+    "total": null,
+    "tax": 160.2,
+    "currency": "₹",
+    "category": "Other",
+    "payment": "",
+    "confidence": 0.55,
+    "reviewed": false,
+    "items": [
+      {
+        "name": "LED bulb 9W",
+        "qty": 4,
+        "amount": 380
+      },
+      {
+        "name": "Extension board",
+        "qty": 1,
+        "amount": 420
+      },
+      {
+        "name": "Masking tape",
+        "qty": 2,
+        "amount": 90
+      }
+    ]
+  }
+]
