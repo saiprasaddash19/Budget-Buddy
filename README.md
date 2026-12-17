@@ -64,6 +64,7 @@ bill-to-receipt-organizer/
 │   │   └── extract.py    Reading a bill: prompt and output validation
 │   ├── scripts/
 │   │   ├── setup_db.py         Connects the app to your Supabase database
+│   │   ├── setup_mail.py       Lets the site send email from a Gmail address
 │   │   ├── seed.py             Loads the sample receipts into a demo account
 │   │   ├── make_samples.py     Redraws the sample receipts with current dates
 │   │   └── extract_folder.py   Folder of images -> CSV (version 1 mode)
@@ -174,11 +175,13 @@ The first row must hold column headings. Amount (or Total) is required, plus Dat
 
 ## Email (optional)
 
-Password reset and bill reminders need a mail account. In `backend/.env`, fill in the `SMTP_` settings shown in `.env.example`. With Gmail, turn on 2-Step Verification and create an app password at https://myaccount.google.com/apppasswords; your normal password will not work. Then restart the server and test:
+Password reset and bill reminders need a mail account to send from. With Gmail, turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, and run this in `backend/`:
 
 ```powershell
-.venv\Scripts\python -m app.mail you@example.com
+.venv\Scripts\python -m scripts.setup_mail
 ```
+
+It sends a test email and saves `SMTP_USER` and `SMTP_PASSWORD` in `backend/.env`. Then restart the server. People who get these emails see the address they come from, so you may want a separate Gmail account for the site. For another provider, fill in the `SMTP_` settings in `.env` yourself.
 
 Until then no email is sent. Password reset links are printed in the server window instead, which is fine on your own computer. Reminders are sent from 8 in the morning while the server is running, to people who turned them on in their account page (the button with their name).
 
@@ -205,7 +208,7 @@ Good to know:
 - The site on your own computer and the one online use the same database, so they show the same accounts and receipts.
 - Supabase's free plan holds 500 MB, which is mostly photos, and pauses a project that is hardly used for a week. It emails you first, and you can wake it up in its dashboard.
 - Don't load the sample data, because everyone can read the demo password.
-- Passwords can only be reset once email is set up: add the `SMTP_` settings from `.env.example` as environment variables too. Until then the reset link only appears in the logs on Vercel.
+- Passwords can only be reset once email is set up: add `SMTP_USER` and `SMTP_PASSWORD` from `backend/.env` as environment variables too, and redeploy. Until then the reset link only appears in the logs on Vercel.
 - Bill reminders go out once a day, at about 8:30 in the morning in India. Days and months follow Indian time; set `TIME_ZONE` to change that, for example `UTC0`.
 - If you close the page while Buddy is working, the rest of that answer may be lost.
 - Everyone shares your Gemini key and its free limit. A bill or message counts towards it no matter who sends it.

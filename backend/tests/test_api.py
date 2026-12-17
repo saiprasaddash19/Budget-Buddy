@@ -20,6 +20,7 @@ _sqlite = (Path(tempfile.mkdtemp()) / "test.db").as_posix()
 # Set before importing the app, so backend/.env can never point the tests at real data.
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{_sqlite}"
 os.environ["GEMINI_API_KEY"] = "test"  # nor at the real Gemini
+os.environ.update(dict.fromkeys(("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM"), ""))  # nor at real email
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -28,7 +29,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app import auth, db, mail, main, month, reminders  # noqa: E402
 from app.extract import clean  # noqa: E402
-from scripts import setup_db  # noqa: E402
+from scripts import setup_db, setup_mail  # noqa: E402
 
 PHOTO = b"\xff\xd8" + bytes(200_000)
 BILL = {"date": "2026-12-09", "vendor": "Café ☕", "total": 1533.0, "tax": 73.01, "currency": "₹",
@@ -410,7 +411,36 @@ def test_smtp_is_encrypted_before_signing_in(monkeypatch):
     for k, v in {"SMTP_HOST": "smtp.test", "SMTP_PORT": "587", "SMTP_USER": "me@test", "SMTP_PASSWORD": "pw", "MAIL_FROM": ""}.items():
         monkeypatch.setenv(k, v)
     REAL_SEND("you@test", "Hi", "Rent ₹5")
-    assert calls == [("smtp.test", 587), "starttls", ("me@test", "pw"), ("me@test", ["you@test"], "Hi", "Rent ₹5")]
+    assert calls == [("smtp.test", 587), "starttls", ("me@test", "pw"), ("Budget Buddy <me@test>", ["you@test"], "Hi", "Rent ₹5")]
+
+    # Gmail needs no server name, and its app password may be pasted as Google shows it.
+    calls.clear()
+    for k, v in {"SMTP_HOST": "", "SMTP_PORT": "", "SMTP_USER": "site@gmail.com", "SMTP_PASSWORD": "abcd efgh\u00a0ijkl mnop"}.items():
+        monkeypatch.setenv(k, v)
+    REAL_SEND("you@test", "Hi", "x")
+    assert calls[0] == ("smtp.gmail.com", 587) and calls[2] == ("site@gmail.com", "abcdefghijklmnop")
+    monkeypatch.setenv("SMTP_PASSWORD", "")
+    assert not mail.configured()
+
+
+def test_saving_the_mail_settings(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("GEMINI_API_KEY=k\n# SMTP_USER=you@gmail.com\n# SMTP_PASSWORD=\n", encoding="utf-8")
+    for p in ("old", "new"):
+        setup_mail.save(env, {"SMTP_USER": "a@gmail.com", "SMTP_PASSWORD": p})
+    assert env.read_text(encoding="utf-8").splitlines() == ["GEMINI_API_KEY=k", "SMTP_USER=a@gmail.com", "SMTP_PASSWORD=new"]
+
+
+def test_reset_email_on_vercel(monkeypatch, outbox):
+    c, email = account()
+    monkeypatch.setattr(auth, "ON_VERCEL", True)
+    monkeypatch.setattr(auth.BackgroundTasks, "add_task", lambda *_: pytest.fail("sent too late"))
+    monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "site.vercel.app")
+    assert c.post("/api/forgot", json={"email": email}).status_code == 202
+    [(to, _, body)] = outbox
+    link = re.search(r"https://site\.vercel\.app/#reset=(\S+)", body)
+    assert to == email and c.post("/api/reset", json={"token": link[1], "password": "another1"}).status_code == 204
+    assert c.post("/api/login", json={"email": email, "password": "another1"}).status_code == 200
 
 
 def test_trash_and_restore():

@@ -161,9 +161,14 @@ def forgot(body: EmailOnly, db: Db, request: Request, tasks: BackgroundTasks):
         db.commit()
         # After the # so the token never reaches a server log or another site.
         link = f"{mail.public_url()}/#reset={token}"
-        tasks.add_task(mail.try_send, user.email, "Reset your Budget Buddy password",
-                       f"Open this link to choose a new password. It works once, for {RESET_MINUTES} minutes:\n\n{link}\n\n"
-                       "If you didn't ask for this, ignore this email. Your password has not changed.")
+        message = (user.email, "Reset your Budget Buddy password",
+                   f"Open this link to choose a new password. It works once, for {RESET_MINUTES} minutes:\n\n{link}\n\n"
+                   "If you didn't ask for this, ignore this email. Your password has not changed.")
+        if ON_VERCEL:  # it may stop the server as soon as the answer is sent
+            db.close()
+            mail.try_send(*message)
+        else:
+            tasks.add_task(mail.try_send, *message)
     return {"mail_ready": mail.configured()}
 
 

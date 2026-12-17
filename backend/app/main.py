@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlalchemy.exc import InterfaceError, OperationalError  # noqa: E402
 
-from . import account, assistant, auth, backup, bills, gemini, goals, hosting, month, receipts, reminders  # noqa: E402
+from . import account, assistant, auth, backup, bills, gemini, goals, hosting, mail, month, receipts, reminders  # noqa: E402
 from .auth import WINDOW_MINUTES, CurrentUser, Db, _count, _record  # noqa: E402
 from .db import DatabaseNotConfigured, get_engine  # noqa: E402
 from .extract import ExtractionError, extract_receipt  # noqa: E402
@@ -80,7 +80,8 @@ def health():
     except Exception as e:
         log.error("Database check failed: %s", type(e).__name__)
         database = "cannot be reached"
-    return {"ok": database == "ready", "database": database, "gemini": "ready" if gemini.ready() else gemini.NO_KEY}
+    return {"ok": database == "ready", "database": database, "gemini": "ready" if gemini.ready() else gemini.NO_KEY,
+            "email": "ready" if mail.configured() else "not set up", "link_in_emails": mail.public_url()}
 
 
 @app.post("/api/extract")
