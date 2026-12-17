@@ -2,7 +2,7 @@
 
 The AI app reads the photo or PDF itself and saves the result here, so this works without a
 Gemini key. It acts as the account named by MCP_USER in backend/.env. The .mcp.json
-file in the project folder starts it for an AI app.
+file in the project folder starts it for apps that read that file.
 """
 
 import asyncio

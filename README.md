@@ -80,7 +80,7 @@ bill-to-receipt-organizer/
 │   ├── sw.js             Lets the site be installed
 │   ├── manifest.webmanifest
 │   └── icons/
-├── .mcp.json             Starts mcp_server.py for an AI app
+├── .mcp.json             Starts mcp_server.py for AI apps
 ├── vercel.json           Settings for Vercel, with pyproject.toml
 ├── pyproject.toml
 └── README.md
@@ -133,17 +133,13 @@ Google limits how much a free key can do per minute and per day, and everyone on
 
 ## Other AI apps (optional)
 
-AI apps on your computer that support MCP can also work with your receipts through `.mcp.json`.
-
-**From a project folder.** No API key is needed, because the AI reads the photos itself. Set the account to use in `backend/.env`:
+AI apps on your computer that support MCP can also work with your receipts. No Gemini key is needed for that, because the app reads the photos itself. Set the account to use in `backend/.env`:
 
 ```
 MCP_USER=you@example.com
 ```
 
-Then open the project folder in the AI app, approve the `budget-buddy` server when asked, and say for example "Scan every bill in C:\Users\me\Pictures\bills into Budget Buddy". The website does not have to be running. On macOS or Linux, change the command in `.mcp.json` to `backend/.venv/bin/python`.
-
-**From a desktop app.** Add this to its MCP settings, with your own path, and restart it:
+Apps that read `.mcp.json` from a project folder find the `budget-buddy` server there. On macOS or Linux, change its command to `backend/.venv/bin/python`. For other apps, add this to their MCP settings, with your own path:
 
 ```json
 {
@@ -157,7 +153,7 @@ Then open the project folder in the AI app, approve the `budget-buddy` server wh
 }
 ```
 
-There, describe the bill or attach its photo. The photo itself is only stored with the receipt when you give the AI the file's path.
+Then say for example "Scan every bill in C:\Users\me\Pictures\bills into Budget Buddy". The website does not have to be running. A photo is only stored with its receipt when you give the app the file's path.
 
 Anyone who can use your computer account can reach the data this way without the website's password.
 
