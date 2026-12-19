@@ -12,7 +12,7 @@ from test_assistant import ai, run, say  # noqa: F401
 from app import db, year
 from fake_gemini import text
 
-QUIZ = {"work": "salaried", "wants": "think", "month_end": "even", "surprise": "cut", "vacations": [5, 10], "trip": "big", "income": 50000}
+QUIZ = {"work": "salaried", "replies": [{"question": q, "choice": 1} for q in ("wants", "month_end", "surprise")], "vacations": [5, 10], "trip": "big", "income": 50000}
 TODAY = dt.date.today()
 
 
@@ -66,13 +66,12 @@ def test_a_car_is_planned_for():
 
 
 def test_bills_are_paid_in_every_month():
-    answers = {k: v for k, v in QUIZ.items() if k != "income"}
     holidays = [n in (4, 9) for n in range(12)]
     for bills in (0, 30000, 49000, 80000):
-        months = year.split_year([50000] * 12, 50000, bills, 0, answers, holidays)
+        months = year.split_year([50000] * 12, 50000, bills, 0, 0.2, "big", holidays)
         assert sum(months) <= 600000 and min(months) >= min(bills, 49900) and months[4] >= months[0]
-    assert len(set(year.split_year([50000] * 12, 50000, 0, 0, answers, [False] * 12))) == 1
-    assert all(m > 0 for m in year.split_year([0.01] * 12, 0.01, 0, 0, answers, holidays))
+    assert len(set(year.split_year([50000] * 12, 50000, 0, 0, 0.2, "big", [False] * 12))) == 1
+    assert all(m > 0 for m in year.split_year([0.01] * 12, 0.01, 0, 0, 0.2, "big", holidays))
 
 
 def test_can_i_buy_it():
@@ -102,7 +101,7 @@ def test_skipping():
     assert c.get("/api/year").json()["answers"]
 
 
-@pytest.mark.parametrize("bad", [{"vacations": [13]}, {"vacations": [1, 2, 3, 4, 5]}, {"wants": "maybe"}, {"income": -1}, {"goal": {"name": " ", "price": 5}}])
+@pytest.mark.parametrize("bad", [{"vacations": [13]}, {"vacations": [1, 2, 3, 4, 5]}, {"replies": []}, {"income": -1}, {"goal": {"name": " ", "price": 5}}])
 def test_bad_answers(bad):
     c, _ = account()
     assert c.put("/api/year", json={**QUIZ, **bad}).status_code == 422
@@ -112,7 +111,7 @@ def test_buddy_knows_the_user(ai):  # noqa: F811
     c, email = account()
     ai.replies = [[text("Hi")], [text("Hi")]]
     say(c, "Hello")
-    run(email, "make_year_plan", **{**QUIZ, "wants": "buy", "month_end": "short"})
+    run(email, "make_year_plan", **{**QUIZ, "replies": [{**r, "choice": 2} for r in QUIZ["replies"]]})
     say(c, "Hello")
     first, second = (r["system_instruction"] for r in ai.requests)
     assert "About this user" not in first and "spontaneous" in second

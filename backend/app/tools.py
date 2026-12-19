@@ -62,7 +62,7 @@ class Tool:
         return self.args.model_json_schema()
 
 
-READS = {"search_receipts", "summarize_spending", "get_bills_budgets_goals", "get_month_plan", "get_year_plan", "can_i_buy"}
+READS = {"search_receipts", "summarize_spending", "get_bills_budgets_goals", "get_month_plan", "get_year_plan", "get_quiz_question", "can_i_buy"}
 
 
 def parse(tool: Tool, raw) -> Args:
@@ -555,6 +555,14 @@ def can_i_buy(ctx: Context, a: CanIBuy):
     return year_api.afford(ctx.db, ctx.user, a), None
 
 
+class QuizQuestion(Args, year_api.Ask):
+    pass
+
+
+def quiz_question(ctx: Context, a: QuizQuestion):
+    return year_api.ask(ctx.db, ctx.user, a), None
+
+
 class MakeYear(Args, year_api.QuizIn):
     pass
 
@@ -587,6 +595,7 @@ COMMON = [
     Tool("get_month_plan", "This month at a glance: income, money spent, bills still to pay, money left and what that is per day, a forecast for the end of the month, budgets heading over their limit, payments that look like monthly bills, suggested budgets from past months, what stands out such as price rises, who still owes the user money for split bills, and warranties that end soon. Use this for questions about affording something, saving more or making a budget.", Nothing, month_plan, doing="Working out your month"),
     Tool("get_year_plan", "The user's year plan: their quiz answers and money personality, a budget for each of 12 months with bigger ones for vacations, what was spent, what is saved by then, and when each savings goal is reached. answers is null when the user has no plan yet.", Nothing, year_plan, doing="Looking at your year"),
     Tool("can_i_buy", "Whether a salary is enough to save for something such as a car in a number of months: what to save each month, whether that is realistic with the bills and other goals, how long it would take, and the highest price that fits. Changes nothing.", CanIBuy, can_i_buy, doing="Working out if you can buy it"),
+    Tool("get_quiz_question", "The next quiz question about the user's habits, chosen by a model from the answers so far. question is null when nothing more needs to be asked.", QuizQuestion, quiz_question, doing="Choosing a question"),
     Tool("make_year_plan", "Work out a new 12-month plan from the quiz answers. It replaces the old plan and its changed months. To change one answer, take the others from get_year_plan.", MakeYear, make_year, confirm_make_year, "Planning your year"),
     Tool("set_year_month", "Change the total budget of one month in the year plan.", YearMonth, set_year_month, doing="Changing the year plan"),
     Tool("save_income", "Add or change money coming in, such as a salary. Changing one replaces all its fields.", SaveIncome, save_income, doing="Saving your income"),

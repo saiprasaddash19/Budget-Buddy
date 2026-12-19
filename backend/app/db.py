@@ -192,6 +192,16 @@ class YearPlan(Base):
     months: Mapped[str | None] = mapped_column(Text)  # JSON list of month, vacation, budget
 
 
+class LearnedModel(Base):
+    """What persona.py has learned from everyone together. Holds nothing about a single person."""
+
+    __tablename__ = "models"
+    name: Mapped[str] = mapped_column(String(30), primary_key=True)
+    params: Mapped[str] = mapped_column(Text)  # JSON
+    people: Mapped[int]
+    learned_at: Mapped[dt.datetime]
+
+
 class ChatMessage(Base):
     """The user's conversation with Buddy. Rows are only ever added, because Gemini needs its
     own earlier steps back unchanged. See assistant.py."""

@@ -1,8 +1,8 @@
 """The year plan: a short quiz, a budget for each of the next 12 months, and "can I buy it?".
 
 Vacation months get a bigger budget and the others a smaller one, so that the year still adds
-up. The quiz also says how the user handles money, which sets how much the plan saves and how
-Buddy talks to them. Personal, like income and goals. The page and Buddy use the same functions.
+up. The quiz also says how the user handles money (worked out by persona.py), which sets how much
+the plan saves and how Buddy talks to them. Personal, like income and goals. The page and Buddy use the same functions.
 """
 
 import datetime as dt
@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import persona
 from .auth import CurrentUser, Db
 from .db import Bill, Goal, GoalEntry, Income, Receipt, User, YearPlan, shared_ids
 from .goals import goal_out
@@ -69,13 +70,37 @@ class Afford(Purchase):
     salary: Limit = Field(description="What the user earns each month")
 
 
+Work = Literal["salaried", "self", "student", "home", "retired"]
+
+
+class Reply(BaseModel):
+    question: Literal[tuple(persona.BANK)] = Field(description="The question's id")
+    choice: int = Field(ge=0, le=2, description="The chosen option: 0 for the first, 2 for the last")
+
+
+def _each_once(v: list[Reply]) -> list[Reply]:
+    if len({r.question for r in v}) != len(v):
+        raise ValueError("a question was answered twice")
+    return v
+
+
+class Ask(BaseModel):
+    """The quiz so far, to find the next question."""
+
+    work: Work
+    income: Limit | None = Field(None, description="Monthly salary. Leave out when it is saved already")
+    replies: list[Reply] = Field([], max_length=persona.MOST, description="The answers so far. Empty to start")
+
+    _once = field_validator("replies")(_each_once)
+
+
 class Quiz(BaseModel):
-    work: Literal["salaried", "self", "student", "home", "retired"]
-    wants: Literal["wait", "think", "buy"] = Field(description="On seeing something they want: wait and compare, think for a day or two, or buy it right away")
-    month_end: Literal["left", "even", "short"] = Field(description="At the end of a month money is usually left, just enough, or short")
-    surprise: Literal["savings", "cut", "borrow"] = Field(description="An unexpected bill is paid from savings, by cutting back, or by borrowing")
+    work: Work
+    replies: list[Reply] = Field(min_length=persona.LEAST, max_length=persona.MOST, description="The user's answers to the questions about habits")
     vacations: list[Annotated[int, Field(ge=1, le=12)]] = Field([], max_length=4, description="Vacation months as numbers, 1 for January. These get a bigger budget")
     trip: Literal["simple", "comfortable", "big"] = Field("comfortable", description="How much is spent on vacations")
+
+    _each = field_validator("replies")(_each_once)
 
     @field_validator("vacations")
     @classmethod
@@ -94,9 +119,9 @@ class MonthBudget(BaseModel):
 
 
 # ---------- working it out ----------
-def kind_of(answers: dict) -> str:
-    score = ["wait", "think", "buy"].index(answers["wants"]) + ["left", "even", "short"].index(answers["month_end"]) + ["savings", "cut", "borrow"].index(answers["surprise"])
-    return "planner" if score <= 1 else "balancer" if score <= 4 else "free"
+def saving_rate(mix: dict[str, float], work: str) -> float:
+    """The part of the income to save, between those of the kinds that the user is a mix of."""
+    return round(sum(p * KINDS[k][1] for k, p in mix.items()), 2) * (0.5 if work == "student" else 1)
 
 
 def _down(v: float) -> float:
@@ -116,13 +141,12 @@ def _months_until(due: dt.date, today: dt.date) -> int:
     return max(1, (due.year - today.year) * 12 + due.month - today.month + 1)
 
 
-def split_year(coming_in: list[float], income: float, bills: float, need: float, answers: dict, holidays: list[bool]) -> list[float]:
+def split_year(coming_in: list[float], income: float, bills: float, need: float, rate: float, trip: str, holidays: list[bool]) -> list[float]:
     """A budget for each month. need is what the goals ask for within these months."""
-    rate = KINDS[kind_of(answers)][1] * (0.5 if answers["work"] == "student" else 1)
     total, n, v = sum(coming_in), len(holidays), sum(holidays)
     saving = max(0.0, min(max(total * rate, need), total - _living(income, bills) * n))
     pool = total - saving
-    normal = pool / (n - v + v * TRIPS[answers["trip"]])
+    normal = pool / (n - v + v * TRIPS[trip])
     if v and normal < bills:  # the bills have to be paid in the other months too
         normal = min(bills, pool / n)
     normal = _down(normal)
@@ -204,9 +228,13 @@ def year_out(db: Session, user: User, today: dt.date | None = None) -> dict:
         missing = 0 if ready else round(min(g["left"], used - max(0.0, sums[-1] if sums else 0.0)), 2)
         goals.append({"id": g["id"], "name": g["name"], "target": g["target"], "due": g["due"], "ready": ready, "missing_at_the_end": missing,
                       "late": bool(g["due"]) and (ready > f"{g['due']:%Y-%m}" if ready else f"{g['due']:%Y-%m}" <= last)})
-    kind = kind_of(answers)
+    p = persona.describe(db, user, answers, today)
+    kind = p["kind"]
     return {
-        **out, "skipped": False, "answers": answers, "personality": {"kind": kind, "name": KINDS[kind][0], "text": KINDS[kind][2]},
+        **out, "skipped": False,
+        "answers": {k: answers[k] for k in ("work", "vacations", "trip")} | {"replies": [{"question": k, "choice": v} for k, v in persona.replies_of(answers).items()]},
+        "personality": {"kind": kind, "name": KINDS[kind][0], "text": KINDS[kind][2], "answers": p["answers"], "seen": p["seen"],
+                        "mix": [{"kind": k, "name": KINDS[k][0], "percent": round(v * 100)} for k, v in p["mix"].items()]},
         "tips": [TIPS[answers["work"]], TIPS[kind]], "this_month": now, "ended": now > last, "months": months,
         "income_in_total": round(sum(m["income"] for m in months), 2), "budget_in_total": round(sum(m["budget"] for m in months), 2),
         "saved_in_total": round(kept, 2), "short": lowest, "goals": goals,
@@ -241,12 +269,14 @@ def save_quiz(db: Session, user: User, body: QuizIn, today: dt.date | None = Non
     for i in db.scalars(select(Income).where(Income.user_id == user.id, Income.month.in_(keys))):
         coming_in[keys.index(i.month)] += float(i.amount)
     need = sum(g["left"] * min(1, 12 / _months_until(g["due"], today)) for g in _goals(db, user) if g["due"])
-    answers = body.model_dump(include=set(Quiz.model_fields))
+    answers = body.model_dump(include=set(Quiz.model_fields)) | {"seen": persona.observe(db, user, today)}  # seen is kept to learn from
+    rate = saving_rate(persona.describe(db, user, answers, today)["mix"], body.work)
     holidays = [int(k[5:]) in body.vacations for k in keys]
-    budgets = split_year(coming_in, income, _bills(db, user), need, answers, holidays)
+    budgets = split_year(coming_in, income, _bills(db, user), need, rate, body.trip, holidays)
     months = [{"month": k, "vacation": h, "budget": b} for k, h, b in zip(keys, holidays, budgets)]
     db.merge(YearPlan(user_id=user.id, answers=json.dumps(answers), months=json.dumps(months)))
     db.commit()
+    persona.learn_if_due(db)
     return year_out(db, user, today)
 
 
@@ -262,13 +292,19 @@ def set_month(db: Session, user: User, month: str, budget: float) -> dict:
     return year_out(db, user)
 
 
+def ask(db: Session, user: User, body: Ask) -> dict:
+    """The next question about habits. It depends on the answers so far, and can be about the user's own spending."""
+    income = body.income or sum(float(i.amount) for i in _monthly_income(db, user)) or None
+    return {"question": persona.next_question(db, user, body.work, income, {r.question: r.choice for r in body.replies}), "asked": len(body.replies)}
+
+
 def about(db: Session, user: User) -> str:
     """What the quiz says about the user, for Buddy's instructions. Holds no text typed by anyone."""
     row = db.get(YearPlan, user.id)
     if not row or not row.answers:
         return ""
     a = json.loads(row.answers)
-    return f"\n\nAbout this user, from the quiz they took\n- The user {WORK[a['work']]} and is {TALK[kind_of(a)]}. Let this shape your tone and advice, without labelling the user."
+    return f"\n\nAbout this user, from the quiz they took\n- The user {WORK[a['work']]} and is {TALK[persona.describe(db, user, a)['kind']]}. Let this shape your tone and advice, without labelling the user."
 
 
 # ---------- routes ----------
@@ -280,6 +316,11 @@ def get_year(user: CurrentUser, db: Db):
 @router.put("")
 def put_year(body: QuizIn, user: CurrentUser, db: Db):
     return save_quiz(db, user, body)
+
+
+@router.post("/question")
+def next_question(body: Ask, user: CurrentUser, db: Db):
+    return ask(db, user, body)
 
 
 @router.post("/skip", status_code=204)

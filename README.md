@@ -14,6 +14,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Notes and tags on receipts, and the single items on each bill
 - Several currencies, added up with exchange rates you set
 - **Year plan:** a short quiz after signing in learns how you handle money and when you go on vacation, then sets a budget for each of 12 months, bigger for vacations and smaller for the rest. Buddy adapts to your answers too
+- **A quiz that adapts to you:** a small machine learning model picks each question from your earlier answers, can ask about your own shops, goals and income, and works out what kind of spender you are. It also looks at your real spending, and learns from everyone’s answers together
 - **Can I buy it?** Fill in your salary and the price of a car or anything else, and see what to save each month, whether that is realistic and how long it takes
 - Savings goals, with how much to put aside each month
 - Shared household: family members see and add to the same receipts and bills
@@ -58,6 +59,7 @@ bill-to-receipt-organizer/
 │   │   ├── goals.py      Savings goals API
 │   │   ├── month.py      Income, forecast, budget suggestions and what stands out
 │   │   ├── year.py       Quiz, year plan and "Can I buy it?"
+│   │   ├── persona.py    Machine learning model behind the quiz
 │   │   ├── backup.py     Everything as one ZIP file
 │   │   ├── money.py      Totals in several currencies
 │   │   ├── gemini.py     Calls to Google Gemini
@@ -70,6 +72,7 @@ bill-to-receipt-organizer/
 │   │   ├── setup_mail.py       Lets the site send email from a Gmail address
 │   │   ├── seed.py             Loads the sample receipts into a demo account
 │   │   ├── make_samples.py     Redraws the sample receipts with current dates
+│   │   ├── train_persona.py    Tests the quiz model and teaches it from the answers
 │   │   └── extract_folder.py   Folder of images -> CSV (version 1 mode)
 │   ├── samples/          17 fictional receipts + samples.json
 │   ├── tests/
@@ -134,6 +137,16 @@ GEMINI_API_KEY=your-key-here
 A first key needs no restart. After replacing one, restart the server.
 
 Google limits how much a free key can do per minute and per day, and everyone on the site shares that limit. Free models are sometimes too busy; the app then tries the next one in `GEMINI_MODEL`, so an answer can take up to a minute. Each person can send 40 messages in 15 minutes, set by `MESSAGE_LIMIT` in `assistant.py`. Buddy only sees what the signed-in person can see, and the app asks before it deletes something or changes more than 5 receipts at once.
+
+## The model behind the quiz
+
+`backend/app/persona.py` sees everyone as a mix of three kinds of spender. Each answer, and what the receipts show, changes the percentages with Bayes' rule. The next question is the one expected to tell the most, and the quiz asks 3 to 6 of them, stopping once the model is 85% sure.
+
+It starts from estimates written by hand, not from research data. Once 20 people have taken the quiz, it learns better ones from all answers together, at most once a day, and stores only the totals. To test it on made-up people and teach it right away, run this in `backend/`:
+
+```powershell
+.venv\Scripts\python -m scripts.train_persona
+```
 
 ## Other AI apps (optional)
 

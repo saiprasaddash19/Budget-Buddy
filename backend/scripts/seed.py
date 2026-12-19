@@ -42,7 +42,7 @@ GOALS = [("Goa trip", 40000, 150, [3000, 5000, 5000]), ("New laptop", 65000, Non
 SPLITS = {"restaurant-01.jpg": [("Ravi", 500), ("Meera", 500)]}  # sample: what others owe for it
 WARRANTIES = {"electronics-01.jpg": 730, "shoes-01.jpg": 60}  # sample: days from its date
 INCOME = ("Salary", 45000)
-QUIZ = {"work": "salaried", "wants": "think", "month_end": "even", "surprise": "cut", "vacations": [5, 10], "trip": "comfortable"}
+QUIZ = {"work": "salaried", "replies": [{"question": q, "choice": 1} for q in ("sale", "payday", "goal")], "vacations": [5, 10], "trip": "comfortable"}
 # A payment without a photo in each of the last three months, which the home page offers to add as a bill
 REPEATING = {"vendor": "Streambox", "total": 499, "category": "Other", "payment": "Card", "confidence": 1, "reviewed": True}
 

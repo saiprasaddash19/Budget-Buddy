@@ -196,6 +196,7 @@ input.rate{width:120px}
 .months .pick{padding:8px 12px;gap:8px}
 .year{display:grid;gap:8px;margin-top:12px}
 .ym{display:grid;grid-template-columns:190px 130px minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 14px;border:1.5px solid transparent;border-radius:var(--r2);background:var(--raised)}
+.mix .brow{grid-template-columns:92px minmax(0,1fr) 46px}
 .ym.now{border-color:var(--field)}
 .ym input{padding:7px 12px;background:var(--paper)}
 .ym .fine{grid-column:1/-1}

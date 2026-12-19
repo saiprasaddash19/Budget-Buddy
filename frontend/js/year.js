@@ -7,16 +7,13 @@ let calc = null; // what was typed into "Can I buy it?", with its answer
 function resetYear(){ calc = null }
 
 /* ---------- the quiz ---------- */
-// Each question sets one answer; the choices are the values that year.py knows.
+// These are asked of everyone. The questions about habits come from the server, where a model picks them.
 const QUIZ = {
   work: ['What describes you best?', [['salaried', 'I have a job with a salary'], ['self', 'I work for myself'], ['student', 'I’m a student'], ['home', 'I look after the home'], ['retired', 'I’m retired']]],
-  wants: ['You see something you really want. What do you do?', [['wait', 'Wait and compare prices'], ['think', 'Think about it for a day or two'], ['buy', 'Buy it right away']]],
-  month_end: ['How does a month usually end?', [['left', 'With money left over'], ['even', 'It just about works out'], ['short', 'Money runs short']]],
-  surprise: ['A big bill comes out of nowhere. How do you pay it?', [['savings', 'From my savings'], ['cut', 'By spending less on other things'], ['borrow', 'I would have to borrow']]],
   trip: ['What are your vacations like?', [['simple', 'Short and simple'], ['comfortable', 'Comfortable'], ['big', 'One big trip']]]
 };
-function choices(k, a){
-  return '<fieldset class="quiz"><legend>' + QUIZ[k][0] + '</legend>' + QUIZ[k][1].map(([v, t]) => '<label class="pick"><input type="radio" name="' + k + '" value="' + v + '" required' + (a[k] === v ? ' checked' : '') + '><span>' + t + '</span></label>').join('') + '</fieldset>';
+function choices(k, a, [text, list] = QUIZ[k]){
+  return '<fieldset class="quiz"><legend>' + esc(text) + '</legend>' + list.map(([v, t]) => '<label class="pick"><input type="radio" name="' + k + '" value="' + v + '" required' + (a[k] === v ? ' checked' : '') + '><span>' + esc(t) + '</span></label>').join('') + '</fieldset>';
 }
 function goalFields(g){
   return '<div class="two"><label class="f"><span>Price (' + esc(BC()) + ')</span><input name="price" type="number" min="0.01" step="any" required value="' + (g.price || '') + '"></label><label class="f"><span>Already saved for it</span><input name="saved" type="number" min="0" step="any" placeholder="0" value="' + (g.saved || '') + '"></label></div>' +
@@ -29,13 +26,12 @@ async function openQuiz(first = {}){
   const who = user;
   try { const d = await api('/api/year'); if (user !== who) return; year = d } catch(e){ if (user) toast(e.message); return } // the income may have changed
   const m = $('#modal'), a = { vacations: [], trip: 'comfortable', goal: null, income: year.income || '', ...year.answers, ...first }, again = !!year.answers;
-  let at = 0;
-  const steps = [
+  const said = {}; // answers about habits by question, kept while going back and forth
+  let at = 0, steps = [
     { html: () => choices('work', a) + (year.income_sources > 1
         ? '<p class="fine">About ' + money({}, year.income) + ' comes in each month, from the incomes on your home page.</p>'
         : '<label class="f"><span>How much money comes in each month? (' + esc(BC()) + ')</span><input name="income" type="number" min="0.01" step="any" required placeholder="Your salary after tax" value="' + a.income + '"></label>'),
       read: f => { a.work = f.work.value; if (f.income) a.income = f.income.value } },
-    ...['wants', 'month_end', 'surprise'].map(k => ({ html: () => choices(k, a), read: f => { a[k] = f[k].value } })),
     { html: () => '<fieldset class="quiz months"><legend>When do you go on vacation?</legend><p class="fine">Choose up to 4 months. They get a bigger budget and the others a smaller one. Choose none if you stay at home.</p><div>' + MONTHS.map((t, n) => '<label class="pick"><input type="checkbox" name="vacation" value="' + (n + 1) + '"' + (a.vacations.includes(n + 1) ? ' checked' : '') + '><span>' + t + '</span></label>').join('') + '</div></fieldset>' + choices('trip', a),
       read: f => {
         a.vacations = [...f.querySelectorAll('[name=vacation]:checked')].map(x => +x.value); a.trip = f.trip.value;
@@ -45,27 +41,39 @@ async function openQuiz(first = {}){
       after: f => { const show = () => { const off = !f.what.value.trim(); $('#qG').hidden = off; $('#qG').querySelectorAll('input,select').forEach(x => x.disabled = off) }; f.what.oninput = show; show() },
       read: f => { a.goal = f.what.value.trim() ? { name: f.what.value.trim(), ...readGoal(f) } : null } }
   ];
+  const replies = () => steps.filter(s => s.q).map(s => ({ question: s.q.id, choice: +said[s.q.id] }));
+  const habit = q => ({ q, html: () => choices(q.id, said, [q.text, q.options.map((t, n) => [String(n), t])]) + (q.personal ? '<p class="fine">Picked for you from what Budget Buddy knows about you.</p>' : ''), read: f => { said[q.id] = f[q.id].value } });
+  // Fetches the next question. Later ones depend on the answer just given, so they are dropped.
+  const follow = async () => {
+    const done = steps.slice(0, at + 1), end = steps.slice(-2); steps = [...done, ...end];
+    const d = await api('/api/year/question', 'POST', { work: a.work, income: +a.income || null, replies: replies() });
+    if (d.question) steps = [...done, habit(d.question), ...end];
+  };
   const close = () => { m.hidden = true; m.innerHTML = ''; draw() };
   const show = () => {
-    const s = steps[at], last = at === steps.length - 1;
+    const s = steps[at], last = at === steps.length - 1, share = last ? 1 : at === steps.length - 2 ? .88 : (at + 1) / 9; // how many there will be isn't known yet
     m.hidden = false; m.onclick = null; // a click beside it must not throw the answers away
-    m.innerHTML = '<form class="sheet cam" role="dialog" aria-modal="true" aria-label="Plan your year"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Plan your year</h2><span class="fine" role="status">Question ' + (at + 1) + ' of ' + steps.length + '</span></div><div class="btrack" aria-hidden="true" style="height:8px;margin-bottom:16px"><i style="width:' + (at + 1) / steps.length * 100 + '%"></i></div>' +
-      (at || again ? '' : '<p style="margin:0 0 14px">A few quick questions, so that your budget and Buddy fit the way you live. Buddy uses your answers, and Buddy runs on Google Gemini.</p>') + s.html() +
+    m.innerHTML = '<form class="sheet cam" role="dialog" aria-modal="true" aria-label="Plan your year"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Plan your year</h2><span class="fine" role="status">Question ' + (at + 1) + (last ? ', the last one' : '') + '</span></div><div class="btrack" aria-hidden="true" style="height:8px;margin-bottom:16px"><i style="width:' + share * 100 + '%"></i></div>' +
+      (at || again ? '' : '<p style="margin:0 0 14px">A few quick questions, so that your budget and Buddy fit the way you live. Buddy uses your answers, and Buddy runs on Google Gemini. The quiz also learns from everyone’s answers together, without names.</p>') + s.html() +
       '<div class="row" style="margin:18px 0 0">' + (at ? '<button type="button" class="btn ghost" id="qB">Back</button>' : '') + '<button class="btn" id="qN">' + (last ? 'Make my plan' : 'Next') + '</button><button type="button" class="link" id="qX" style="margin-left:auto">' + (again ? 'Cancel' : 'Skip') + '</button></div></form>';
     const f = m.firstChild; if (s.after) s.after(f);
     (f.querySelector('input:checked') || f.querySelector('input')).focus();
-    if (at) $('#qB').onclick = () => { s.read(f); at--; show() };
+    if (at) $('#qB').onclick = () => { if (!s.q || f[s.q.id].value) s.read(f); at--; show() };
     $('#qX').onclick = () => {
       if (!again) { year.skipped = true; api('/api/year/skip', 'POST').catch(() => {}) }
       close(); if (!again) toast('You can plan your year any time on the Year page.');
     };
     f.onsubmit = async e => {
       e.preventDefault(); const wrong = s.read(f); if (wrong) { toast(wrong); return }
-      if (!last) { at++; show(); return }
       $('#qN').disabled = true;
-      const { work, wants, month_end, surprise, vacations, trip, goal, income } = a;
+      if (!last) {
+        try { if (!at || s.q) await follow() } catch(err){ if (user && f.isConnected) { $('#qN').disabled = false; toast(err.message) } return }
+        if (user && f.isConnected) { at++; show() }
+        return;
+      }
+      const { work, vacations, trip, goal, income } = a;
       try {
-        await api('/api/year', 'PUT', { work, wants, month_end, surprise, vacations, trip, goal, income: year.income_sources > 1 ? null : +income });
+        await api('/api/year', 'PUT', { work, replies: replies(), vacations, trip, goal, income: year.income_sources > 1 ? null : +income });
         await load(); if (!user) return;
         m.hidden = true; m.innerHTML = ''; go('year'); toast('Your year is planned.');
       } catch(err){ if (user && $('#qN')) { $('#qN').disabled = false; toast(err.message) } }
@@ -86,7 +94,7 @@ function yearPlan(){
   const usual = l => new Set(l.map(m => m.budget)).size === 1 ? about(l[0].budget) : 'about ' + about(l.reduce((a, m) => a + m.budget, 0) / l.length);
   let h = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">Your year, ' + monthName(y.months[0].month) + ' to ' + monthName(y.months[11].month) + '</h2><button class="btn ghost sm" id="yQ">Take the quiz again</button></div>';
   if (y.ended) h += '<div class="note">This plan has ended. Take the quiz again to plan the next 12 months.</div>';
-  h += '<div class="bill" style="display:block;margin-bottom:18px"><b>' + esc(p.name) + '</b><span>' + esc(p.text) + '</span><ul class="out" style="margin-top:8px">' + y.tips.map(t => '<li class="good">' + esc(t) + '</li>').join('') + '</ul></div>' +
+  h += '<div class="bill" style="display:block;margin-bottom:18px"><b>' + esc(p.name) + '</b><span>' + esc(p.text) + '</span><ul class="out" style="margin-top:8px">' + y.tips.map(t => '<li class="good">' + esc(t) + '</li>').join('') + '</ul><div class="bars mix" style="margin-top:14px">' + p.mix.map(x => '<div class="brow"><span>' + esc(x.name.replace('The ', '')) + '</span><div class="btrack" aria-hidden="true"><i style="width:' + x.percent + '%"></i></div><span class="num">' + x.percent + '%</span></div>').join('') + '</div><p class="fine" style="margin-top:10px">An estimate from your ' + p.answers + ' answers' + (p.seen.length ? ' and your last months. ' + esc(p.seen.join('. ')) + '.' : '. It follows your real spending once you have added receipts for a few months.') + '</p></div>' +
     '<div class="stats"><div class="stat"><small>Income in the year</small><div class="mono">' + about(y.income_in_total) + '</div></div><div class="stat"><small>To spend</small><div class="mono">' + about(y.budget_in_total) + '</div></div><div class="stat ' + (y.saved_in_total < 0 ? 'bad' : 'good') + '"><small>' + (y.saved_in_total < 0 ? 'Short by' : 'Saved at the end') + '</small><div class="mono">' + about(Math.abs(y.saved_in_total)) + '</div></div></div>';
   if (trips.length && other.length) h += '<p class="lead" style="margin:0 0 14px">You can spend <b>' + usual(trips) + '</b> in a vacation month and <b>' + usual(other) + '</b> in the others, bills included.</p>';
   if (y.short) h += '<div class="note">By ' + monthName(y.short.month) + ' this plan needs ' + about(y.short.amount) + ' more than has come in by then. Use earlier savings, or lower a budget before that.</div>';
@@ -114,7 +122,7 @@ function calcResult(){
 }
 function drawYear(){
   const c = $('#content'), k = calc || { salary: year.income || '', months: 12 };
-  c.innerHTML = (year.answers ? yearPlan() : '<h2>Plan your year</h2><div class="bill"><div><b>Get a budget for every month</b><span class="fine">Answer 6 short questions. Vacation months get a bigger budget, the others a smaller one, and you see when you can buy what you are saving for.</span></div><span></span><div class="acts"><button class="btn sm" id="yQ">Start the quiz</button></div></div>') +
+  c.innerHTML = (year.answers ? yearPlan() : '<h2>Plan your year</h2><div class="bill"><div><b>Get a budget for every month</b><span class="fine">Answer a few short questions, picked for you as you go. Vacation months get a bigger budget, the others a smaller one, and you see when you can buy what you are saving for.</span></div><span></span><div class="acts"><button class="btn sm" id="yQ">Start the quiz</button></div></div>') +
     '<div class="dots" style="margin:26px 0 18px"></div><h2>Can I buy it?</h2><p class="fine">Fill in your salary and what you want, such as a car, to see what to save each month.</p><form id="kF"><div class="two"><label class="f"><span>What do you want to buy?</span><input name="what" required maxlength="100" placeholder="Car" value="' + esc(k.what || '') + '"></label><label class="f"><span>Your monthly salary (' + esc(BC()) + ')</span><input name="salary" type="number" min="0.01" step="any" required value="' + k.salary + '"></label></div>' + goalFields(k) + '<button class="btn">Work it out</button></form><div id="kR" role="status">' + calcResult() + '</div>';
   $('#yQ').onclick = () => openQuiz();
   c.querySelectorAll('[data-m]').forEach(el => el.onchange = async () => {
