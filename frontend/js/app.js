@@ -6,7 +6,7 @@ const $ = s => document.querySelector(s);
 const API_BASE = ''; // same origin as the FastAPI server; change if you host the frontend elsewhere
 const CATS = ['Food','Travel','Electricity','Internet & phone','Shopping','Health','Rent','Other'];
 const PAYS = ['','Cash','Card','UPI','Wallet','Other'];
-let user = null, items = [], bills = [], goals = [], acct = { members: [] }, plan = null, view = 'home', mode = 'in';
+let user = null, items = [], bills = [], goals = [], acct = { members: [] }, plan = null, year = null, view = 'home', mode = 'in';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path, method = 'GET', body){
@@ -72,15 +72,16 @@ $('#authForm').onsubmit = async e => {
 };
 async function load(){
   await budSave; // so a limit being saved isn't replaced by the old one
-  const [list, due, saving, a, limits, month] = await Promise.all(['receipts', 'bills', 'goals', 'account', 'budget', 'month'].map(x => api('/api/' + x)));
-  items = list.map(fromApi); bills = due; goals = saving; acct = a; bud = limits; plan = month;
+  const [list, due, saving, a, limits, month, plan12] = await Promise.all(['receipts', 'bills', 'goals', 'account', 'budget', 'month', 'year'].map(x => api('/api/' + x)));
+  items = list.map(fromApi); bills = due; goals = saving; acct = a; bud = limits; plan = month; year = plan12;
 }
 async function start(u){
   await load();
   user = u; flt = { ...NO_FILTER }; invite = null; sel.clear();
-  initBud(); resetChat();
+  initBud(); resetChat(); resetYear();
   $('#login').hidden = true; $('#app').hidden = false; $('#who').textContent = u.name; $('#who').title = 'Account and sharing'; $('#aPass').value = '';
   go('home');
+  if (!year.answers && !year.skipped) openQuiz();
 }
 // Pick up changes made on other devices or by household members when this tab is opened again.
 async function refresh(){
@@ -88,11 +89,11 @@ async function refresh(){
   try { await load(); if (user && $('#modal').hidden && !typing()) draw() } catch(e){}
 }
 document.addEventListener('visibilitychange', () => {
-  const a = document.activeElement, busy = !$('#modal').hidden || ['acc', 'bud', 'trash'].includes(view) || sel.size || (a && a.dataset.f);
+  const a = document.activeElement, busy = !$('#modal').hidden || ['acc', 'bud', 'trash', 'year'].includes(view) || sel.size || (a && a.dataset.f);
   if (!document.hidden && user && !busy) refresh(); // never redraw over something being typed
 });
 function signedOut(message){
-  stopRem(); stopCam(); user = null; items = []; bills = []; goals = []; acct = { members: [] }; plan = null; resetChat();
+  stopRem(); stopCam(); user = null; items = []; bills = []; goals = []; acct = { members: [] }; plan = year = null; resetChat();
   $('#app').hidden = true; $('#login').hidden = false; $('#aPass').value = ''; setMode('in'); say(message);
 }
 $('#out').onclick = async () => { try { await api('/api/logout', 'POST'); signedOut() } catch(e){ toast(e.message) } };
@@ -125,7 +126,7 @@ function go(v){
   view = v;
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === v));
   draw();
-  if (v === 'acc') refresh(); // shows who has joined
+  if (v === 'acc' || v === 'year') refresh(); // shows who has joined, and what was spent since
 }
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => go(b.dataset.view));
 
@@ -258,7 +259,7 @@ $('#bMan').onclick = () => {
 };
 
 /* ---------- views ---------- */
-function draw(){ billBadge(); ({ home: drawHome, list: drawList, bills: drawBills, sum: drawSum, bud: drawBud, goals: drawGoals, acc: drawAcc, trash: drawTrash })[view]() }
+function draw(){ billBadge(); ({ home: drawHome, list: drawList, bills: drawBills, sum: drawSum, bud: drawBud, goals: drawGoals, year: drawYear, acc: drawAcc, trash: drawTrash })[view]() }
 const NO_FILTER = { q:'', tag:'', by:'', month:'', day:'', cat:'', pay:'', st:'', sort:'added' };
 let flt = { ...NO_FILTER };
 const SORTS = {
@@ -444,7 +445,8 @@ function firstSteps(d){
     [d.incomes.length, 'Add your income', 'So you can see what is left to spend.', 'income'],
     [items.length, 'Add your first receipt', 'Take a photo, choose a file, or give a pile of them to Buddy.', 'receipt'],
     [Object.keys({ ...bud.limits, ...bud.cat_limits }).length, 'Set a budget', 'You get a warning at 80% and when it is used up.', 'budget'],
-    [bills.length, 'Add a monthly bill', 'Rent, electricity or phone, so a due date never surprises you.', 'bill']
+    [bills.length, 'Add a monthly bill', 'Rent, electricity or phone, so a due date never surprises you.', 'bill'],
+    [year.answers, 'Plan your year', 'A short quiz that sets a budget for every month, with more for vacations.', 'year']
   ], done = steps.filter(s => s[0]).length;
   if (done === steps.length) return '';
   return '<div class="sect" style="margin:0 0 22px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Getting started</h2><span class="fine">' + done + ' of ' + steps.length + ' done <button class="link" id="sHide">Hide</button></span></div><div class="stack">' +
@@ -465,6 +467,7 @@ function showHome(){
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
     (d.income ? '<div class="btrack" role="progressbar" aria-label="Income used" aria-valuenow="' + Math.round(used) + '"><i style="width:' + used + '%' + (over ? ';background:var(--bad)' : used >= 80 ? ';background:var(--warn)' : '') + '"></i></div><p class="lead">' + (over ? 'Your spending and bills are ' + money({}, -d.left) + ' more than your income this month.' : 'You can spend about <b>' + about(d.left_per_day) + ' a day</b> and still pay every bill.') + '</p>'
       : steps ? '' : '<div class="bill"><div><b>How much money comes in each month?</b><span class="fine">Add your income to see what you have left after spending and bills.</span></div><span></span><div class="acts"><button class="btn sm" data-new>Add income</button></div></div>');
+  h += yearStrip(d);
   if (d.spent || d.bills_to_pay) h += '<div class="sect"><h2>Where this month is heading</h2><p style="margin:0">If you go on like this, you will have spent about <b>' + about(d.forecast) + '</b> by the end of the month' +
     (!d.income ? '.' : heading > 0 ? (d.put_into_goals ? '. Together with your savings, that is ' : '. That is ') + about(heading) + ' more than your income.' : ', which fits your income.') + '</p><p class="fine" style="margin-top:4px">' + (d.based_on_months.length ? 'An estimate from this month’s spending, earlier months and the bills still to come.' : 'A rough guess for now. It gets better once there are earlier months to compare with.') + '</p>' +
     (d.budgets_at_risk.length ? '<div class="stack" style="margin-top:12px">' + d.budgets_at_risk.map(x => { const now = x.spent > x.limit; return '<div class="bill"><div><b>' + esc(KINDS.cat.label(x.category)) + '</b><span class="fine">' + money({}, x.spent) + ' spent of ' + money({}, x.limit) + (now ? '' : ', heading for ' + about(x.forecast)) + '</span></div><span class="tag ' + (now ? 'dup' : 'rev') + '">' + (now ? 'Over budget' : 'May go over') + '</span></div>' }).join('') + '</div><button class="btn ghost sm" id="oBud" style="margin-top:10px">See budgets</button>' : '') + '</div>';
@@ -488,11 +491,11 @@ function showHome(){
     try { await api('/api/receipts/settle', 'POST', { name: p.name, currency: p.currency }); await load(); if (user) { draw(); toast(p.name + ' has paid you back.') } }
     catch(e){ if (user) { b.disabled = false; toast('Not saved. ' + e.message) } }
   });
-  const start = { income: () => openIncome({ name: '', amount: null, month: null }), receipt: () => $('#bUp').click(), budget: () => go('bud'), bill: () => openBill({ name: '', amount: null, category: 'Other', payment: '', due_day: 1 }) };
+  const start = { income: () => openIncome({ name: '', amount: null, month: null }), receipt: () => $('#bUp').click(), budget: () => go('bud'), bill: () => openBill({ name: '', amount: null, category: 'Other', payment: '', due_day: 1 }), year: () => openQuiz() };
   c.querySelectorAll('[data-step]').forEach(b => b.onclick = start[b.dataset.step]);
   on('#sHide', () => { try { localStorage.setItem(startKey(), '1') } catch(e){} showHome() });
   on('#sAsk', () => { openChat(true); sendChat('Help me set up my budget step by step.') });
-  on('#billGo', () => go('bills')); on('#oBud', () => go('bud')); on('#oRev', () => { flt = { ...NO_FILTER, st: 'rev' }; go('list') });
+  on('#billGo', () => go('bills')); on('#oBud', () => go('bud')); on('#oYear', () => go('year')); on('#oRev', () => { flt = { ...NO_FILTER, st: 'rev' }; go('list') });
 }
 function openIncome(i){
   const close = openForm(i.id ? 'Edit income' : 'Add income',

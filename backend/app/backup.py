@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bills, goals, month
+from . import bills, goals, month, year
 from .auth import CurrentUser, Db
 from .db import Bill, Goal, Income, Receipt, User, get_engine, shared_ids
 from .money import share
@@ -74,6 +74,7 @@ def _pieces(user_id: int):
             "bills": [bills._out(b) for b in db.scalars(select(Bill).where(Bill.user_id.in_(shared)))],
             "goals": [goals.goal_out(g) for g in db.scalars(select(Goal).where(Goal.user_id == user.id))],
             "income": [month._income_out(i) for i in db.scalars(select(Income).where(Income.user_id == user.id))],
+            "year_plan": year.year_out(db, user),
         }, ensure_ascii=False, indent=2, default=str))
         yield out.take()
         for r in rows:

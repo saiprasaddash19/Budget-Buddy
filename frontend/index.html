@@ -48,7 +48,7 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
 <div id="app" hidden>
   <header class="bar">
     <div class="brand">Budget Buddy</div>
-    <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="goals">Goals</button></nav>
+    <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="year">Year</button><button data-view="goals">Goals</button></nav>
     <button class="btn ghost sm" data-view="acc" id="who"></button>
     <button class="btn ghost sm" id="theme"></button>
     <button class="btn ghost sm" id="out">Sign out</button>
@@ -88,5 +88,6 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
 
 <script src="js/app.js"></script>
 <script src="js/chat.js"></script>
+<script src="js/year.js"></script>
 </body>
 </html>

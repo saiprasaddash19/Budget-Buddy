@@ -183,6 +183,15 @@ class Income(Base):
     month: Mapped[str | None] = mapped_column(String(7))
 
 
+class YearPlan(Base):
+    """Answers to the quiz and a budget for each of 12 months. Without answers the quiz was skipped. See year.py."""
+
+    __tablename__ = "year_plans"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    answers: Mapped[str | None] = mapped_column(Text)  # JSON, as in Quiz
+    months: Mapped[str | None] = mapped_column(Text)  # JSON list of month, vacation, budget
+
+
 class ChatMessage(Base):
     """The user's conversation with Buddy. Rows are only ever added, because Gemini needs its
     own earlier steps back unchanged. See assistant.py."""

@@ -13,6 +13,8 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Scan with the camera, upload photos or PDF bills, drag and drop, or add manually
 - Notes and tags on receipts, and the single items on each bill
 - Several currencies, added up with exchange rates you set
+- **Year plan:** a short quiz after signing in learns how you handle money and when you go on vacation, then sets a budget for each of 12 months, bigger for vacations and smaller for the rest. Buddy adapts to your answers too
+- **Can I buy it?** Fill in your salary and the price of a car or anything else, and see what to save each month, whether that is realistic and how long it takes
 - Savings goals, with how much to put aside each month
 - Shared household: family members see and add to the same receipts and bills
 - Email reminders for monthly bills, and password reset by email
@@ -55,6 +57,7 @@ bill-to-receipt-organizer/
 │   │   ├── bills.py      Monthly bills API
 │   │   ├── goals.py      Savings goals API
 │   │   ├── month.py      Income, forecast, budget suggestions and what stands out
+│   │   ├── year.py       Quiz, year plan and "Can I buy it?"
 │   │   ├── backup.py     Everything as one ZIP file
 │   │   ├── money.py      Totals in several currencies
 │   │   ├── gemini.py     Calls to Google Gemini
@@ -77,6 +80,7 @@ bill-to-receipt-organizer/
 │   ├── css/styles.css
 │   ├── js/app.js
 │   ├── js/chat.js        Buddy, the chatbot
+│   ├── js/year.js        Quiz and year plan
 │   ├── sw.js             Lets the site be installed
 │   ├── manifest.webmanifest
 │   └── icons/
@@ -109,7 +113,7 @@ If you used an older version with MySQL, `setup_db` also copies your accounts an
 
 ## Sample data
 
-`python -m scripts.seed` creates the account `demo@example.com` with password `demo1234`, holding 20 receipts over four months, a monthly income, five monthly bills, two savings goals and some budgets. The receipts include a duplicate, a blurry photo and a cropped bill, so every status shows up. Running it again resets that account only. Don't load it on a public server, because the password is known.
+`python -m scripts.seed` creates the account `demo@example.com` with password `demo1234`, holding 20 receipts over four months, a monthly income, five monthly bills, two savings goals, a year plan and some budgets. The receipts include a duplicate, a blurry photo and a cropped bill, so every status shows up. Running it again resets that account only. Don't load it on a public server, because the password is known.
 
 The images in `backend/samples/` can also be uploaded in the app to try the photo reading. To move their dates up to the current month:
 

@@ -1,6 +1,6 @@
 """Load the sample receipts into a demo account.
 
-Only the demo account is touched; its receipts, bills, budgets, goals and income are reset each time.
+Only the demo account is touched; its receipts, bills, budgets, goals, income and year plan are reset each time.
 
 Usage (from the backend/ folder):
     python -m scripts.seed
@@ -16,7 +16,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth import hasher
-from app.db import Bill, Budget, CategoryBudget, DatabaseNotConfigured, Goal, GoalEntry, Income, Receipt, User, get_engine
+from app.db import Bill, Budget, CategoryBudget, DatabaseNotConfigured, Goal, GoalEntry, Income, Receipt, User, YearPlan, get_engine
+from app.year import QuizIn, save_quiz
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 EMAIL, PASSWORD = "demo@example.com", "demo1234"
@@ -41,6 +42,7 @@ GOALS = [("Goa trip", 40000, 150, [3000, 5000, 5000]), ("New laptop", 65000, Non
 SPLITS = {"restaurant-01.jpg": [("Ravi", 500), ("Meera", 500)]}  # sample: what others owe for it
 WARRANTIES = {"electronics-01.jpg": 730, "shoes-01.jpg": 60}  # sample: days from its date
 INCOME = ("Salary", 45000)
+QUIZ = {"work": "salaried", "wants": "think", "month_end": "even", "surprise": "cut", "vacations": [5, 10], "trip": "comfortable"}
 # A payment without a photo in each of the last three months, which the home page offers to add as a bill
 REPEATING = {"vendor": "Streambox", "total": 499, "category": "Other", "payment": "Card", "confidence": 1, "reviewed": True}
 
@@ -68,7 +70,7 @@ def main() -> None:
             user = User(email=EMAIL, name="Demo", password_hash=hasher.hash(PASSWORD))
             db.add(user)
             db.flush()
-        for table in (Bill, Receipt, Budget, CategoryBudget, Goal, Income):
+        for table in (Bill, Receipt, Budget, CategoryBudget, Goal, Income, YearPlan):
             db.execute(delete(table).where(table.user_id == user.id))
         db.add_all(repeating(user.id))
         db.flush()
@@ -98,6 +100,7 @@ def main() -> None:
             goal.entries = [GoalEntry(date=today - timedelta(days=31 * n), amount=a) for n, a in enumerate(amounts) if a]
             db.add(goal)
         db.commit()
+        save_quiz(db, user, QuizIn(**QUIZ))
     print(f"Loaded {len(samples) + 3} sample receipts and {len(BILLS)} bills. Sign in as {EMAIL} / {PASSWORD}")
 
 

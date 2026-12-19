@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from . import gemini, tools
+from . import gemini, tools, year
 from .auth import WINDOW_MINUTES, CurrentUser, Db, _count, _record
 from .db import ChatFile, ChatMessage, User, get_engine, utcnow
 from .extract import READING
@@ -60,6 +60,8 @@ Reading bills
 Making changes
 - Say what changed after changing something. The website itself asks the user before anything is deleted or many receipts are changed at once, so call the tool without asking first.
 - To make a budget, look at get_month_plan, suggest limits with a short reason, and set them with set_budget once the user agrees.
+- To plan the year, look at get_year_plan. Without a plan, ask the quiz questions one at a time, in a friendly way, then use make_year_plan. Never guess the answers.
+- When the user asks if or when they can buy something, such as a car, use can_i_buy with their monthly salary. Ask for the price or salary if you don't know it. Say how much to save each month and whether that is realistic, and offer to add it as a savings goal.
 - You can't send email, move money, pay bills, use the internet, or change the account, password, currency or household.
 
 Guide to the website
@@ -72,6 +74,7 @@ Guide to the website
 - Bills: rent, electricity and other monthly bills with their due day. "Record payment" marks one as paid and adds its receipt.
 - Summary: spending of one month by category, payment method, shop and item, compared with the month before, with a calendar of what was spent each day. "Print report" also saves it as a PDF.
 - Budgets: monthly limits per category and per payment method, with alerts at 80% and 100%. "Suggest budgets" works out limits from past months.
+- Year: a budget for each of the next 12 months, bigger in vacation months and smaller in the others, worked out from a short quiz that opens after signing in. Each month can be changed there, and "Take the quiz again" makes a new plan. "Can I buy it?" on the same page works out from a salary what to save each month for something such as a car, and can make it a goal.
 - Goals: money saved towards something, and how much to put aside each month to be in time.
 - The button with the user's name opens the account page: name, currency and exchange rates, email reminders for bills, sharing with the household through an invite code, installing the app, downloading a backup of all receipts and photos, changing the password and deleting the account.
 - The round sun or moon button switches between light and dark.
@@ -158,13 +161,13 @@ def _run(ctx: tools.Context, use: dict) -> tuple[dict, str | None]:
 
 
 # ---------- answering ----------
-def _ask_gemini(steps: list[dict], emit) -> tuple[list[dict], str]:
+def _ask_gemini(steps: list[dict], about: str, emit) -> tuple[list[dict], str]:
     def on_call(name: str) -> None:
         tool = tools.CHAT.get(name)
         emit({"t": "doing", "v": tool.doing if tool else "Working"})
 
     return gemini.ask(
-        steps, SYSTEM, level="medium", on_text=lambda v: emit({"t": "text", "v": v}), on_call=on_call, on_again=lambda: emit({"t": "again"}),
+        steps, SYSTEM + about, level="medium", on_text=lambda v: emit({"t": "text", "v": v}), on_call=on_call, on_again=lambda: emit({"t": "again"}),
         tools=[{"type": "function", "name": t.name, "description": t.description, "parameters": t.schema()} for t in tools.CHAT.values()],
     )
 
@@ -197,9 +200,9 @@ def _answer(user_id: int, allow: bool | None, message_id: int | None, emit) -> N
             if allow is not None:
                 run_tools(_waiting(_rows(db, user_id)), allow)
             for _ in range(MAX_ROUNDS):
-                steps = _steps(db, user_id)
+                steps, about = _steps(db, user_id), year.about(db, user)
                 db.commit()  # gives the connection back while Gemini works
-                content, status = _ask_gemini(steps, emit)
+                content, status = _ask_gemini(steps, about, emit)
                 calls = [b for b in content if b["type"] == "function_call"]
                 shown = [{"who": "bot", "text": t} for b in content if (t := gemini.text_of([b]).strip())]
                 # Cut off at the length limit. Half a list of tool calls must not be run.

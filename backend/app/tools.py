@@ -20,8 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import bills as bills_api, goals as goals_api, month as month_api, receipts as receipts_api
-from .db import Bill, Budget, CategoryBudget, Goal, Receipt, User, shared_ids, utcnow
+from . import bills as bills_api, goals as goals_api, month as month_api, receipts as receipts_api, year as year_api
+from .db import Bill, Budget, CategoryBudget, Goal, Receipt, User, YearPlan, shared_ids, utcnow
 from .extract import CATEGORIES, PAYMENTS
 from .money import Totals, money, share
 from .receipts import Amount, Category, Currency, Item, Limit, Month, Payment, ReceiptIn, Split, Unsure, check_splits, json_list, receipt_out
@@ -62,7 +62,7 @@ class Tool:
         return self.args.model_json_schema()
 
 
-READS = {"search_receipts", "summarize_spending", "get_bills_budgets_goals", "get_month_plan"}
+READS = {"search_receipts", "summarize_spending", "get_bills_budgets_goals", "get_month_plan", "get_year_plan", "can_i_buy"}
 
 
 def parse(tool: Tool, raw) -> Args:
@@ -542,6 +542,42 @@ def confirm_delete_income(ctx: Context, a: OneIncome) -> str:
     return f"Delete the income {month_api.own_income(ctx.db, ctx.user, a.income_id).name}"
 
 
+# ---------- the year ----------
+def year_plan(ctx: Context, _: Nothing):
+    return year_api.year_out(ctx.db, ctx.user), None
+
+
+class CanIBuy(Args, year_api.Afford):
+    pass
+
+
+def can_i_buy(ctx: Context, a: CanIBuy):
+    return year_api.afford(ctx.db, ctx.user, a), None
+
+
+class MakeYear(Args, year_api.QuizIn):
+    pass
+
+
+def make_year(ctx: Context, a: MakeYear):
+    y = year_api.save_quiz(ctx.db, ctx.user, a)
+    return y, f"Planned your year, with {money(ctx.user.currency, y['saved_in_total'])} saved at the end"
+
+
+def confirm_make_year(ctx: Context, _: MakeYear) -> str | None:
+    row = ctx.db.get(YearPlan, ctx.user.id)
+    return "Replace your year plan with a new one" if row and row.answers else None
+
+
+class YearMonth(Args, year_api.MonthBudget):
+    pass
+
+
+def set_year_month(ctx: Context, a: YearMonth):
+    y = year_api.set_month(ctx.db, ctx.user, a.month, a.budget)
+    return y, f"Set the budget for {a.month} to {money(ctx.user.currency, a.budget)}"
+
+
 ADD = "Save one or more receipts or bills that were paid. Use this for every receipt read from a photo or PDF, and for spending the user describes. One photo can hold several receipts."
 
 COMMON = [
@@ -549,6 +585,10 @@ COMMON = [
     Tool("summarize_spending", "Total spending between two dates, split by category, payment method, vendor, month, single item or the person who added it. Use this for totals instead of adding up receipts yourself.", Summary, summarize, doing="Adding up your spending"),
     Tool("get_bills_budgets_goals", "The user's monthly bills with what is due, budgets with what is left this month, savings goals, currency and exchange rates.", Nothing, overview, doing="Checking your bills and budgets"),
     Tool("get_month_plan", "This month at a glance: income, money spent, bills still to pay, money left and what that is per day, a forecast for the end of the month, budgets heading over their limit, payments that look like monthly bills, suggested budgets from past months, what stands out such as price rises, who still owes the user money for split bills, and warranties that end soon. Use this for questions about affording something, saving more or making a budget.", Nothing, month_plan, doing="Working out your month"),
+    Tool("get_year_plan", "The user's year plan: their quiz answers and money personality, a budget for each of 12 months with bigger ones for vacations, what was spent, what is saved by then, and when each savings goal is reached. answers is null when the user has no plan yet.", Nothing, year_plan, doing="Looking at your year"),
+    Tool("can_i_buy", "Whether a salary is enough to save for something such as a car in a number of months: what to save each month, whether that is realistic with the bills and other goals, how long it would take, and the highest price that fits. Changes nothing.", CanIBuy, can_i_buy, doing="Working out if you can buy it"),
+    Tool("make_year_plan", "Work out a new 12-month plan from the quiz answers. It replaces the old plan and its changed months. To change one answer, take the others from get_year_plan.", MakeYear, make_year, confirm_make_year, "Planning your year"),
+    Tool("set_year_month", "Change the total budget of one month in the year plan.", YearMonth, set_year_month, doing="Changing the year plan"),
     Tool("save_income", "Add or change money coming in, such as a salary. Changing one replaces all its fields.", SaveIncome, save_income, doing="Saving your income"),
     Tool("delete_income", "Delete an income.", OneIncome, delete_income, confirm_delete_income, "Deleting the income"),
     Tool("update_receipts", "Change details of saved receipts. Only the fields given are changed, the same way on every id.", Change, change, confirm_change, "Updating receipts"),
