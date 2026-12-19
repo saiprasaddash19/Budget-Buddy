@@ -65,13 +65,21 @@ def test_a_car_is_planned_for():
     assert y["saved_in_total"] < 303000 and house["late"] and house["missing_at_the_end"] > 4_000_000
 
 
+def test_a_goal_before_the_end_of_the_year():
+    _, email = account()
+    y = plan_for(email, {"name": "Laptop", "price": 90000, "months": 4})
+    assert y["goals"][0]["ready"] == y["months"][3]["month"] and not y["goals"][0]["late"]
+    normal = [m["budget"] for m in y["months"] if not m["vacation"]]
+    assert normal[0] < normal[-1]  # only the months before it are tighter
+
+
 def test_bills_are_paid_in_every_month():
     holidays = [n in (4, 9) for n in range(12)]
     for bills in (0, 30000, 49000, 80000):
-        months = year.split_year([50000] * 12, 50000, bills, 0, 0.2, "big", holidays)
+        months = year.split_year([50000] * 12, 50000, bills, [], 0.2, "big", holidays)
         assert sum(months) <= 600000 and min(months) >= min(bills, 49900) and months[4] >= months[0]
-    assert len(set(year.split_year([50000] * 12, 50000, 0, 0, 0.2, "big", [False] * 12))) == 1
-    assert all(m > 0 for m in year.split_year([0.01] * 12, 0.01, 0, 0, 0.2, "big", holidays))
+    assert len(set(year.split_year([50000] * 12, 50000, 0, [], 0.2, "big", [False] * 12))) == 1
+    assert all(m > 0 for m in year.split_year([0.01] * 12, 0.01, 0, [], 0.2, "big", holidays))
 
 
 def test_can_i_buy_it():

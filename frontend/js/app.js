@@ -84,9 +84,10 @@ async function start(u){
   if (!year.answers && !year.skipped) openQuiz();
 }
 // Pick up changes made on other devices or by household members when this tab is opened again.
+const firstName = () => (acct.name || '').trim().split(/\s+/)[0] || 'there';
 async function refresh(){
   const typing = () => document.activeElement.matches('#content input, #content select');
-  try { await load(); if (user && $('#modal').hidden && !typing()) draw() } catch(e){}
+  try { await load(); if (user && $('#modal').hidden && !typing()) { $('#content').classList.remove('enter'); draw() } } catch(e){}
 }
 document.addEventListener('visibilitychange', () => {
   const a = document.activeElement, busy = !$('#modal').hidden || ['acc', 'bud', 'trash', 'year'].includes(view) || sel.size || (a && a.dataset.f);
@@ -122,8 +123,13 @@ async function importOld(){
 }
 
 /* ---------- nav ---------- */
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+let entering;
 function go(v){
+  if (v !== view) scrollTo(0, 0);
   view = v;
+  const c = $('#content'); c.classList.remove('enter'); void c.offsetWidth; c.classList.add('enter'); // only a new page moves, not every redraw
+  clearTimeout(entering); entering = setTimeout(() => c.classList.remove('enter'), 900);
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === v));
   draw();
   if (v === 'acc' || v === 'year') refresh(); // shows who has joined, and what was spent since
@@ -132,9 +138,20 @@ document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => go(b.dat
 
 /* ---------- theme: follows the device until the user picks one ---------- */
 const root = document.documentElement, sysDark = matchMedia('(prefers-color-scheme:dark)');
-function setTheme(t){ root.dataset.theme = t; const b = $('#theme'); b.textContent = t === 'dark' ? '☀' : '☾'; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title) }
+function setTheme(t){
+  root.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#041519' : '#e4f0ee'; // --desk, for the browser's own bar
+  document.querySelectorAll('[data-theme-switch]').forEach(b => { b.textContent = t === 'dark' ? '☀' : '☾'; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title) });
+}
 setTheme(root.dataset.theme);
-$('#theme').onclick = () => { setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'); try { localStorage.setItem('rs:theme', root.dataset.theme) } catch(e){} };
+document.querySelectorAll('[data-theme-switch]').forEach(b => b.onclick = () => {
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark', at = b.getBoundingClientRect();
+  try { localStorage.setItem('rs:theme', next) } catch(e){}
+  if (!document.startViewTransition || calm.matches) { setTheme(next); return }
+  // The new colours spread over the whole page from the button.
+  root.style.setProperty('--tx', at.x + at.width / 2 + 'px'); root.style.setProperty('--ty', at.y + at.height / 2 + 'px'); root.classList.add('turning');
+  document.startViewTransition(() => setTheme(next)).finished.finally(() => root.classList.remove('turning'));
+});
 sysDark.onchange = e => { let own; try { own = localStorage.getItem('rs:theme') } catch(x){} if (!own) setTheme(e.matches ? 'dark' : 'light') };
 
 /* ---------- helpers ---------- */
@@ -461,7 +478,8 @@ function showHome(){
   const seem = d.looks_like_bills.filter(x => !notBills().includes(x.name.toLowerCase()));
   const heading = d.income ? d.forecast - d.income + d.put_into_goals : 0;
   const steps = firstSteps(d);
-  let h = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + steps + billStrip() +
+  const hour = new Date().getHours(), hi = hour < 5 || hour >= 22 ? 'Hello' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + steps + billStrip() +
     (rev ? '<div class="row"><span class="tag rev">' + rev + ' receipt' + (rev > 1 ? 's need' : ' needs') + ' review</span><button class="btn ghost sm" id="oRev">Check now</button></div>' : '') +
     '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') +
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
@@ -499,7 +517,7 @@ function showHome(){
 }
 function openIncome(i){
   const close = openForm(i.id ? 'Edit income' : 'Add income',
-    '<label class="f"><span>What is it?</span><input id="iN" required maxlength="100" placeholder="Salary" value="' + esc(i.name) + '"></label><div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="iA" type="number" min="0.01" step="0.01" required value="' + (i.amount ?? '') + '"></label><label class="f"><span>How often?</span><select id="iM"><option value="">Every month</option><option value="' + (i.month || ym()) + '"' + (i.month ? ' selected' : '') + '>Only ' + (i.month || 'this month') + '</option></select></label></div><div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button>' + (i.id ? '<button type="button" class="btn danger" id="iDel" style="margin-left:auto">Delete</button>' : '') + '</div>',
+    '<label class="f"><span>What is it?</span><input id="iN" required maxlength="100" placeholder="' + esc(life().pay.replace(/^./, x => x.toUpperCase())) + '" value="' + esc(i.name) + '"></label><div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="iA" type="number" min="0.01" step="0.01" required value="' + (i.amount ?? '') + '"></label><label class="f"><span>How often?</span><select id="iM"><option value="">Every month</option><option value="' + (i.month || ym()) + '"' + (i.month ? ' selected' : '') + '>Only ' + (i.month || 'this month') + '</option></select></label></div><div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button>' + (i.id ? '<button type="button" class="btn danger" id="iDel" style="margin-left:auto">Delete</button>' : '') + '</div>',
     async () => { await api('/api/month/income' + (i.id ? '/' + i.id : ''), i.id ? 'PUT' : 'POST', { name: $('#iN').value, amount: +$('#iA').value, month: $('#iM').value || null }); return 'Income saved.' });
   if (i.id) $('#iDel').onclick = async () => {
     if (!confirm('Delete this income?')) return;

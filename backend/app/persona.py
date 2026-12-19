@@ -65,10 +65,20 @@ BANK = {
     "friends": Question("Friends plan an expensive evening out. What do you do?", ("I go if it fits my budget", "I go, and spend less afterwards", "I go, money comes and goes"), MEDIUM),
     "unused": Question("Do you pay for subscriptions you hardly use?", ("No, I check them", "Maybe one or two", "Probably, I never look"), WEAK),
     "payday": Question("Your salary arrives. What happens first?", ("Part of it goes to savings", "I pay the bills and see what is left", "I treat myself"), STRONG, work="salaried"),
+    "raise": Question("You get a raise. What changes?", ("I save the extra money", "I save a part of it", "I live a bit better"), STRONG, work="salaried"),
+    "lunch": Question("How do you handle lunch and coffee on a workday?", ("Mostly from home", "A mix of both", "I buy what I feel like"), MEDIUM, work="salaried"),
     "slow_month": Question("A month brings in much less than usual. How do you manage?", ("I have a buffer for that", "I cut back until it is better", "I get by on credit"), STRONG, work="self"),
+    "good_month": Question("A month brings in far more than usual. What do you do?", ("I keep it for slow months", "I keep a part of it", "I finally treat myself"), STRONG, work="self"),
+    "separate": Question("Do you keep business and private money apart?", ("Yes, in separate accounts", "Mostly", "No, it is all in one place"), MEDIUM, work="self"),
     "pocket": Question("Your money for the month arrives. How long does it last?", ("To the end, with some left", "Just about to the end", "It is gone well before"), STRONG, work="student"),
+    "broke": Question("Your friends go out, but your pocket money is nearly gone. What do you do?", ("I suggest something free", "I go and spend very little", "I borrow some and go"), STRONG, work="student"),
+    "eating": Question("How do you mostly eat?", ("At home or in the mess", "A mix of both", "I order in or go to cafés"), MEDIUM, work="student"),
     "family": Question("The family wants something that wasn’t planned. What happens?", ("We save for it first", "We cut something else", "We buy it and see"), STRONG, work="home"),
+    "leftover": Question("Some household money is left at the end of the month. Where does it go?", ("I put it aside", "Half aside, half for a treat", "We enjoy it"), STRONG, work="home"),
+    "groceries": Question("How do you shop for groceries?", ("With a list and a limit", "With a rough list", "I take what looks good"), MEDIUM, work="home"),
     "yearly": Question("How do you pay for things that come once a year, such as insurance?", ("I put a part aside each month", "I remember it in time", "It surprises me every year"), STRONG, work="retired"),
+    "repair": Question("Something at home breaks and has to be replaced. How do you pay?", ("From money set aside for that", "I wait until I can afford it", "I buy it on credit"), STRONG, work="retired"),
+    "gifts": Question("A birthday in the family is coming up. How do you choose a gift?", ("I planned an amount", "I decide then, within a limit", "I spend what feels right"), MEDIUM, work="retired"),
     "sale": Question("Something for {amount} is on sale, but you didn’t plan to buy it. What do you do?", ("I leave it", "I buy it if I would use it", "I take it, it’s a good price"), STRONG, needs="amount"),
     "bonus": Question("You get {amount} you didn’t expect. What do you do with it?", ("I save most of it", "Half for me, half for savings", "I buy something nice"), STRONG, needs="amount"),
     "category": Question("You spend the most on {category}. Does that fit what you want?", ("Yes, I planned it that way", "More or less", "I didn’t know that"), MEDIUM, needs="category"),
@@ -226,7 +236,7 @@ def next_question(db: Session, user: User, work: str, income: float | None, repl
     before = replies_of(json.loads(row.answers)) if row and row.answers else {}
 
     def worth(k: str) -> float:  # a question about one's own life is nicer to answer, and one from last time is dull
-        return gain(model, now, k) * (1.2 if BANK[k].personal else 1) * (0.6 if k in before else 1)
+        return gain(model, now, k) * (1.4 if BANK[k].work else 1.2 if BANK[k].needs else 1) * (0.6 if k in before else 1)
 
     best = max((k for k, q in BANK.items() if k not in replies and q.work in ("", work) and (not q.needs or q.needs in facts)), key=worth)
     q = BANK[best]

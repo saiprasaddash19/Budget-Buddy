@@ -30,7 +30,7 @@ function showMessage(m){
 }
 function hello(ready){
   const d = bubble('hello', ready
-    ? '<p><b>Hi, I’m Buddy.</b> Add photos or PDFs of your bills and I’ll read and save them all. You can also ask me about your money, budgeting, or how something works here.</p>' + ['How much can I spend today?', 'Which bills are due?', 'Help me make a budget', 'How do I share with my family?'].map(q => '<button class="btn ghost sm" data-q>' + q + '</button>').join('')
+    ? '<p><b>Hi, I’m Buddy.</b> Add photos or PDFs of your bills and I’ll read and save them all. You can also ask me about your money, budgeting, or how something works here.</p>' + ['How much can I spend today?', life().chat, 'Which bills are due?', 'Help me make a budget', 'How do I share with my family?'].map(q => '<button class="btn ghost sm" data-q>' + q + '</button>').join('')
     : '<p><b>Buddy isn’t set up yet.</b></p><p>The person who runs this site needs a free Google Gemini key. Get one at aistudio.google.com/apikey, put it in backend/.env as GEMINI_API_KEY, then open this chat again.</p>');
   d.querySelectorAll('[data-q]').forEach(b => b.onclick = () => sendChat(b.textContent));
 }

@@ -8,6 +8,7 @@ the plan saves and how Buddy talks to them. Personal, like income and goals. The
 import datetime as dt
 import json
 import math
+from itertools import accumulate
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -46,7 +47,9 @@ TALK = {  # for Buddy
     "balancer": "balanced with money. Give practical suggestions that leave room for fun",
     "free": "spontaneous with money and can find budgets hard. Be encouraging, never lecture, and suggest one small step at a time",
 }
-WORK = {"salaried": "has a salaried job", "self": "is self-employed", "student": "is a student", "home": "looks after the home", "retired": "is retired"}
+# What the income is called when the quiz adds it.
+INCOMES = {"salaried": "Salary", "self": "Business income", "student": "Pocket money", "home": "Household money", "retired": "Pension"}
+WORK = {"salaried": "has a salaried job", "self": "is self-employed", "student": "is a student living on pocket money", "home": "looks after the home", "retired": "is retired and lives on a pension"}
 
 router = APIRouter(prefix="/api/year")
 
@@ -141,17 +144,27 @@ def _months_until(due: dt.date, today: dt.date) -> int:
     return max(1, (due.year - today.year) * 12 + due.month - today.month + 1)
 
 
-def split_year(coming_in: list[float], income: float, bills: float, need: float, rate: float, trip: str, holidays: list[bool]) -> list[float]:
-    """A budget for each month. need is what the goals ask for within these months."""
+def split_year(coming_in: list[float], income: float, bills: float, needs: list[tuple[int, float]], rate: float, trip: str, holidays: list[bool]) -> list[float]:
+    """A budget for each month. needs says how much the goals ask to have
+    saved after which month (0 for the first), adding up from goal to goal."""
     total, n, v = sum(coming_in), len(holidays), sum(holidays)
-    saving = max(0.0, min(max(total * rate, need), total - _living(income, bills) * n))
+    least = _living(income, bills)
+    saving = max(0.0, min(total * rate, total - least * n))
     pool = total - saving
     normal = pool / (n - v + v * TRIPS[trip])
     if v and normal < bills:  # the bills have to be paid in the other months too
         normal = min(bills, pool / n)
     normal = _down(normal)
     holiday = _down((pool - normal * (n - v)) / v) if v else 0
-    return [max(0.01, holiday if h else normal) for h in holidays]
+    budgets = [max(0.01, holiday if h else normal) for h in holidays]
+    for due, amount in needs:  # spend less until a goal is due when it would come too late
+        kept = list(accumulate(c - b for c, b in zip(coming_in, budgets)))
+        short = amount - min(kept[due:])  # a later vacation must not use up what the goal needs
+        room = [max(0.0, b - least) for b in budgets[:due + 1]]
+        if short > 0 and sum(room):
+            part = min(1.0, short / sum(room))
+            budgets[:due + 1] = [max(0.01, _down(b - r * part)) for b, r in zip(budgets, room)]
+    return budgets
 
 
 def _monthly_income(db: Session, user: User) -> list[Income]:
@@ -250,8 +263,10 @@ def save_quiz(db: Session, user: User, body: QuizIn, today: dt.date | None = Non
             raise HTTPException(409, "You have several monthly incomes. Change them under Income on the home page.")
         if incomes:
             incomes[0].amount = body.income
+            if incomes[0].name in INCOMES.values():
+                incomes[0].name = INCOMES[body.work]
         else:
-            db.add(Income(user_id=user.id, name="Salary" if body.work == "salaried" else "Income", amount=body.income))
+            db.add(Income(user_id=user.id, name=INCOMES[body.work], amount=body.income))
         db.flush()
         incomes = _monthly_income(db, user)
     if not incomes:
@@ -268,11 +283,16 @@ def save_quiz(db: Session, user: User, body: QuizIn, today: dt.date | None = Non
     coming_in = [income] * 12
     for i in db.scalars(select(Income).where(Income.user_id == user.id, Income.month.in_(keys))):
         coming_in[keys.index(i.month)] += float(i.amount)
-    need = sum(g["left"] * min(1, 12 / _months_until(g["due"], today)) for g in _goals(db, user) if g["due"])
+    needs, asked = [], 0.0
+    for g in _goals(db, user):
+        if g["due"]:
+            months = _months_until(g["due"], today)
+            asked += g["left"] * min(1, 12 / months)
+            needs.append((min(months, 12) - 1 if g["due"] >= today else 11, asked))
     answers = body.model_dump(include=set(Quiz.model_fields)) | {"seen": persona.observe(db, user, today)}  # seen is kept to learn from
     rate = saving_rate(persona.describe(db, user, answers, today)["mix"], body.work)
     holidays = [int(k[5:]) in body.vacations for k in keys]
-    budgets = split_year(coming_in, income, _bills(db, user), need, rate, body.trip, holidays)
+    budgets = split_year(coming_in, income, _bills(db, user), needs, rate, body.trip, holidays)
     months = [{"month": k, "vacation": h, "budget": b} for k, h, b in zip(keys, holidays, budgets)]
     db.merge(YearPlan(user_id=user.id, answers=json.dumps(answers), months=json.dumps(months)))
     db.commit()

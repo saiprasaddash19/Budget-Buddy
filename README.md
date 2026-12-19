@@ -15,6 +15,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Several currencies, added up with exchange rates you set
 - **Year plan:** a short quiz after signing in learns how you handle money and when you go on vacation, then sets a budget for each of 12 months, bigger for vacations and smaller for the rest. Buddy adapts to your answers too
 - **A quiz that adapts to you:** a small machine learning model picks each question from your earlier answers, can ask about your own shops, goals and income, and works out what kind of spender you are. It also looks at your real spending, and learns from everyone’s answers together
+- **Made for your life:** students are asked about pocket money and semester breaks, retired people about their pension, and so on, with ideas to save for and questions for Buddy that fit
 - **Can I buy it?** Fill in your salary and the price of a car or anything else, and see what to save each month, whether that is realistic and how long it takes
 - Savings goals, with how much to put aside each month
 - Shared household: family members see and add to the same receipts and bills
@@ -36,7 +37,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Suggests shops you have used before and fills in their category and payment method
 - Printable monthly report (print it or save it as PDF)
 - Export to CSV, either everything or just the filtered receipts
-- Light and dark mode
+- Light and dark mode for the whole site, background included, with a switch on every page
 - Can be installed as an app on a phone or computer
 - Change your name or password, or delete your account
 - Batch script: turn a folder of receipt photos into a CSV

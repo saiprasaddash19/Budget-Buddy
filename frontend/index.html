@@ -19,6 +19,7 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
 <div class="bg" id="bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
 <section id="login">
+  <button type="button" class="btn ghost sm round" id="theme2" data-theme-switch></button>
   <div class="pitch">
     <h1>Know where<br>your money goes.</h1>
     <p>Snap or drop a bill. Budget Buddy reads the date, shop, total, tax and category, and shows how much you have left this month.</p>
@@ -50,7 +51,7 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
     <div class="brand">Budget Buddy</div>
     <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="year">Year</button><button data-view="goals">Goals</button></nav>
     <button class="btn ghost sm" data-view="acc" id="who"></button>
-    <button class="btn ghost sm" id="theme"></button>
+    <button class="btn ghost sm round" id="theme" data-theme-switch></button>
     <button class="btn ghost sm" id="out">Sign out</button>
   </header>
   <main>
