@@ -37,6 +37,13 @@ def test_vercel_sends_the_same_headers():
     assert rules["/"] == rules["/index.html"] == {"Content-Security-Policy": middleware.CSP}
 
 
+def test_vercel_still_serves_the_page():
+    """With middleware, Vercel leaves the page to the function, which has no copy of it, unless told otherwise."""
+    import tomllib
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert settings["tool"]["vercel"]["fastapi"]["static"]["cdn"] is True
+
+
 def test_the_page_has_nothing_the_policy_blocks():
     """No inline scripts or handlers, and nothing loaded from other sites but Google Fonts."""
     page = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")

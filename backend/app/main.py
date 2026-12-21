@@ -119,4 +119,5 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")  # not known to 
 # Serve the static frontend at / (mounted last so /api routes win).
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")
 if not FRONTEND_DIR.is_dir():  # on Vercel, which finds the line above when building and then serves the files itself
+    # (only with `cdn = true` in pyproject.toml, because of the middleware)
     app.router.routes.pop()
