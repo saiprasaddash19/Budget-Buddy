@@ -48,8 +48,15 @@ async def lifespan(_: FastAPI):
     stop.set()
 
 
-app = FastAPI(title="Budget Buddy API", lifespan=lifespan)
-app.add_middleware(middleware.Guard)  # request ids, security headers, size and rate limits; see middleware.py
+class App(FastAPI):
+    def build_middleware_stack(self):
+        """Request ids, security headers, size and rate limits around everything. Not app.add_middleware,
+        because then Vercel stops serving the frontend itself; see the top of middleware.py."""
+        return middleware.Guard(super().build_middleware_stack())
+
+
+app = App(title="Budget Buddy API", lifespan=lifespan)
+app.add_exception_handler(Exception, middleware.error_page)
 app.include_router(auth.router)
 app.include_router(account.router)
 app.include_router(receipts.router)
@@ -119,5 +126,5 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")  # not known to 
 # Serve the static frontend at / (mounted last so /api routes win).
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")
 if not FRONTEND_DIR.is_dir():  # on Vercel, which finds the line above when building and then serves the files itself
-    # (only with `cdn = true` in pyproject.toml, because of the middleware)
+    # (only while app.user_middleware is empty; see the top of middleware.py)
     app.router.routes.pop()

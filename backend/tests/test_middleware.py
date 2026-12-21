@@ -38,10 +38,15 @@ def test_vercel_sends_the_same_headers():
 
 
 def test_vercel_still_serves_the_page():
-    """With middleware, Vercel leaves the page to the function, which has no copy of it, unless told otherwise."""
-    import tomllib
-    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert settings["tool"]["vercel"]["fastapi"]["static"]["cdn"] is True
+    """When building, Vercel serves a StaticFiles mount itself only if app.user_middleware is empty.
+    Otherwise / goes to the function, which has no copy of the frontend, and the site answers 404."""
+    from fastapi.staticfiles import StaticFiles
+    from starlette.routing import Mount
+
+    assert not main.app.user_middleware
+    mount = main.app.router.routes[-1]
+    assert isinstance(mount, Mount) and mount.path == "" and isinstance(mount.app, StaticFiles) and mount.app.html
+    assert Path(mount.app.directory) == ROOT / "frontend"
 
 
 def test_the_page_has_nothing_the_policy_blocks():

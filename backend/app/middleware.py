@@ -3,6 +3,13 @@ rate limits, and an answer in JSON when something breaks.
 
 Plain ASGI rather than @app.middleware("http"), which holds back each answer until it is complete:
 Buddy's answers are streamed, and the backup is sent one photo at a time.
+
+main.py wraps the whole app in Guard (App.build_middleware_stack) instead of calling app.add_middleware.
+When building, Vercel looks at app.user_middleware, and if anything is there it stops serving the
+frontend from its CDN, so every page would go to the function, which has no copy of it: the site
+answered / with 404. Guard doesn't protect those files (vercel.json gives them the same headers),
+and the setting meant for this, `cdn = true`, is read from backend/, where it can't go next to requirements.txt.
+Being outside FastAPI's own error handling, Guard leaves unexpected errors to error_page.
 """
 
 import ipaddress
@@ -16,6 +23,8 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete
 from sqlalchemy.dialects import postgresql, sqlite
+from fastapi import Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -133,6 +142,16 @@ class TooLarge(Exception):
     pass
 
 
+def failed(request_id: str) -> str:
+    return f"Something went wrong on the server. If it keeps happening, mention code {request_id}."
+
+
+def error_page(request: Request, _: Exception) -> JSONResponse:
+    """The answer to an unexpected error (registered for Exception in main.py). What went wrong stays in the log."""
+    request_id = request.scope.get("request_id", "")
+    return JSONResponse({"detail": failed(request_id), "request_id": request_id}, 500)
+
+
 def _json(status: int, detail: str, request_id: str, extra: dict[str, str] | None = None) -> tuple[dict, dict]:
     body = json.dumps({"detail": detail, "request_id": request_id}).encode()
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
@@ -154,7 +173,8 @@ class Guard:
         vercel = headers.get("x-vercel-id", "") if ON_VERCEL else ""  # set by Vercel, so its logs can be found by it
         request_id = given if re.fullmatch(r"[A-Za-z0-9._:-]{8,64}", given) else (vercel[:64] or uuid.uuid4().hex[:16])
         secure = scope.get("scheme") == "https" or headers.get("x-forwarded-proto") == "https"
-        state = {"started": False, "status": 0, "too_large": False}
+        state = {"started": False, "finished": False, "status": 0, "too_large": False}
+        scope["request_id"] = request_id  # for error_page
         limits: dict[str, str] = {}
         too_large = f"That is too large. Send at most {MAX_BODY // 1024 // 1024} MB at a time."
 
@@ -182,6 +202,8 @@ class Guard:
                 if secure:
                     extra["Strict-Transport-Security"] = HSTS
                 message = {**message, "headers": out + [(k.lower().encode(), v.encode("latin-1")) for k, v in extra.items()]}
+            elif message["type"] == "http.response.body" and not message.get("more_body"):
+                state["finished"] = True
             await send(message)
 
         # Too large: say so before reading any of it.
@@ -216,16 +238,15 @@ class Guard:
 
         try:
             await self.app(scope, receive_in, send_out)
-        except TooLarge:
-            if state["started"]:
-                raise
-            state["too_large"] = False
-            return await reply(413, too_large)
-        except Exception:
-            log.exception("Request %s failed: %s %s", request_id, method, path)
+        except Exception as e:
+            if not isinstance(e, TooLarge):
+                log.exception("Request %s failed: %s %s", request_id, method, path)
+            if state["finished"]:  # answered already, by error_page or with the 413 above
+                return
             if state["started"]:  # part of the answer is out already; nothing better can be sent
                 raise
-            return await reply(500, f"Something went wrong on the server. If it keeps happening, mention code {request_id}.")
+            state["too_large"] = False
+            return await reply(413, too_large) if isinstance(e, TooLarge) else await reply(500, failed(request_id))
         finally:
             took = time.perf_counter() - start
             if took > SLOW or state["status"] >= 500:

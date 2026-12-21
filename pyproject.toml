@@ -17,9 +17,3 @@ dependencies = [
 
 [tool.vercel]
 entrypoint = "backend.app.main:app"
-
-# Vercel serves the frontend from its CDN (see the mount at the end of main.py), but stops doing so when
-# the app has middleware, in case that guards the files. Ours doesn't: the page is public, and
-# vercel.json gives it the same headers.
-[tool.vercel.fastapi.static]
-cdn = true
