@@ -16,12 +16,14 @@ from sqlalchemy.orm import Session
 from .auth import CurrentUser, Db
 from .db import Budget, CategoryBudget, Receipt, User, shared_ids, utcnow
 from .extract import CATEGORIES, MAX_AMOUNT, MAX_ITEMS, PAYMENTS, UNSURE, currency_symbol
+from .money import Totals, share
 
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
 MAX_BYTES = 3 * 1024 * 1024  # Vercel takes 4.5 MB in one request, and base64 adds a third
 TRASH_DAYS = 30
 MAX_TAGS = 10
 MAX_SPLITS = 20
+CARRY_MOST = 0.3  # going over a budget takes at most this part off the next month
 
 router = APIRouter(prefix="/api")
 Amount = Annotated[float, Field(ge=-MAX_AMOUNT, le=MAX_AMOUNT, allow_inf_nan=False)]
@@ -335,12 +337,35 @@ def _limits(db: Session, user: User, table, key: str) -> tuple[dict, dict]:
     )
 
 
+def carried(db: Session, user: User, today: dt.date | None = None) -> dict[str, dict[str, float]]:
+    """What going over a budget last month takes off it this month, by payment method and category.
+    Only for budgets that were already set last month, and never more than CARRY_MOST of the limit."""
+    out = {"payment": {}, "category": {}}
+    if not user.carry_over:
+        return out
+    today = today or dt.date.today()
+    end = today.replace(day=1) - dt.timedelta(days=1)
+    rows = db.scalars(select(Receipt).where(Receipt.user_id.in_(shared_ids(user)), Receipt.deleted_at.is_(None), Receipt.date.between(end.replace(day=1), end))).all()
+    for table, key in ((Budget, "payment"), (CategoryBudget, "category")):
+        for b in db.scalars(select(table).where(table.user_id == user.id)):
+            if b.since and b.since > f"{end:%Y-%m}":
+                continue
+            spent = Totals(user)
+            for r in rows:
+                if getattr(r, key) == getattr(b, key):
+                    spent.add(r.currency, share(r))
+            over = spent.total - float(b.monthly_limit)
+            if over >= 0.01:
+                out[key][getattr(b, key)] = round(min(over, float(b.monthly_limit) * CARRY_MOST), 2)
+    return out
+
+
 def _plan(db: Session, user: User) -> dict:
     limits, alerted = _limits(db, user, Budget, "payment")
     cat_limits, cat_alerted = _limits(db, user, CategoryBudget, "category")
     return {
         "limits": limits, "alerted": alerted, "cat_limits": cat_limits, "cat_alerted": cat_alerted,
-        "when": user.remind_when, "last": user.remind_last,
+        "when": user.remind_when, "last": user.remind_last, "carried": carried(db, user),
     }
 
 
@@ -358,10 +383,11 @@ def put_budget(body: BudgetPlan, user: CurrentUser, db: Db):
         (Budget, "payment", body.limits, body.alerted),
         (CategoryBudget, "category", body.cat_limits, body.cat_alerted),
     ):
+        since = {getattr(b, key): b.since for b in db.scalars(select(table).where(table.user_id == user.id))}
         db.execute(delete(table).where(table.user_id == user.id))
         for name, limit in limits.items():
             a = alerted.get(name)
-            db.add(table(user_id=user.id, monthly_limit=limit, alert_month=a.m if a else None,
-                         alert_level=a.l if a else None, **{key: name}))
+            db.add(table(user_id=user.id, monthly_limit=limit, alert_month=a.m if a else None, alert_level=a.l if a else None,
+                         since=since[name] if name in since else f"{dt.date.today():%Y-%m}", **{key: name}))
     db.commit()
     return _plan(db, user)

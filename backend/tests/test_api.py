@@ -115,12 +115,12 @@ def test_only_images_can_be_stored():
 
 def test_budget_round_trip():
     c, _ = account()
-    assert c.get("/api/budget").json() == {"limits": {}, "alerted": {}, "cat_limits": {}, "cat_alerted": {}, "when": "new", "last": ""}
+    assert c.get("/api/budget").json() == {"limits": {}, "alerted": {}, "cat_limits": {}, "cat_alerted": {}, "when": "new", "last": "", "carried": {"payment": {}, "category": {}}}
     plan = {"limits": {"UPI": 3000.0, "Card": 99.5}, "alerted": {"UPI": {"m": "2026-12", "l": 80}},
             "cat_limits": {"Food": 10.0, "Other": 5.0}, "cat_alerted": {"Other": {"m": "2026-12", "l": 100}}, "when": "30", "last": "x"}
     for _ in range(2):  # saving the same plan twice must not clash with itself
-        assert c.put("/api/budget", json=plan).json() == plan
-    assert c.get("/api/budget").json() == plan
+        assert c.put("/api/budget", json=plan).json() == {**plan, "carried": {"payment": {}, "category": {}}}
+    assert c.get("/api/budget").json() == {**plan, "carried": {"payment": {}, "category": {}}}
     assert c.put("/api/budget", json={"limits": {"Nope": 5}}).status_code == 422
     assert c.put("/api/budget", json={"cat_limits": {"Nope": 5}}).status_code == 422
 

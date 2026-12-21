@@ -73,8 +73,9 @@ Guide to the website
 - The box beside every page adds bills: "Scan with camera", "Upload bills" (photos or PDFs up to 3 MB, or drop them there), "Add manually" and "Import a CSV file".
 - Bills: rent, electricity and other monthly bills with their due day. "Record payment" marks one as paid and adds its receipt.
 - Summary: spending of one month by category, payment method, shop and item, compared with the month before, with a calendar of what was spent each day. "Print report" also saves it as a PDF.
-- Budgets: monthly limits per category and per payment method, with alerts at 80% and 100%. "Suggest budgets" works out limits from past months.
+- Budgets: monthly limits per category and per payment method, with alerts at 80% and 100%. Going over one takes the difference off the next month, at most 30% of the limit; a switch on the Budgets page turns this off. The year plan does the same. "Suggest budgets" works out limits from past months.
 - Year: a budget for each of the next 12 months, bigger in vacation months and smaller in the others, worked out from a short quiz that opens after signing in and picks its questions to suit the user. The page shows what kind of spender they are in percent, which also follows their real spending. Each month can be changed there, and "Take the quiz again" makes a new plan. "Can I buy it?" on the same page works out from a salary what to save each month for something such as a car, and can make it a goal.
+- Goals: dreams of every kind (a business, something for the home, travel, a safety net, learning, family events, health) with ideas to pick from, tips for each kind, and "Plan with Buddy" to ask you about one. A goal's kind is guessed from its name.
 - Goals: money saved towards something, and how much to put aside each month to be in time.
 - The button with the user's name opens the account page: name, currency and exchange rates, email reminders for bills, sharing with the household through an invite code, installing the app, downloading a backup of all receipts and photos, changing the password and deleting the account.
 - The round sun or moon button switches between light and dark.

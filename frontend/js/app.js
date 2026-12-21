@@ -670,10 +670,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal
 /* ---------- budgets: monthly limits per payment method and per category ---------- */
 // Both kinds work the same way; only the receipt field and the saved lists differ.
 const KINDS = {
-  pay: { names: PAYS.filter(Boolean), limits: () => bud.limits, alerted: () => bud.alerted, label: p => p },
-  cat: { names: CATS, limits: () => bud.cat_limits, alerted: () => bud.cat_alerted, label: p => p === 'Other' ? 'Other category' : p }
+  pay: { names: PAYS.filter(Boolean), limits: () => bud.limits, alerted: () => bud.alerted, off: () => (bud.carried || {}).payment || {}, label: p => p },
+  cat: { names: CATS, limits: () => bud.cat_limits, alerted: () => bud.cat_alerted, off: () => (bud.carried || {}).category || {}, label: p => p === 'Other' ? 'Other category' : p }
 };
-let bud = { limits:{}, alerted:{}, cat_limits:{}, cat_alerted:{}, when:'new', last:'' }, remTimer;
+let bud = { limits:{}, alerted:{}, cat_limits:{}, cat_alerted:{}, when:'new', last:'', carried: { payment:{}, category:{} } }, remTimer;
+// This month's limit: what was set, less what going over last month took off (worked out by the server).
+const limitOf = (k, p) => Math.max(0, (+KINDS[k].limits()[p] || 0) - (+KINDS[k].off()[p] || 0));
 const ym = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2,'0') };
 const daysLeft = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate() + 1 };
 // Saves run one after another, so an earlier one can never overwrite a later one.
@@ -684,9 +686,9 @@ function saveBud(){
 }
 function spentBy(k, p){ return sumOf(items.filter(i => i[k] === p && i.date && i.date.slice(0,7) === ym())) }
 function bstat(){
-  return Object.entries(KINDS).flatMap(([k, K]) => K.names.filter(p => K.limits()[p] > 0).map(p => { const lim = +K.limits()[p], sp = spentBy(k, p); return { k, key: p, p: K.label(p), lim, sp, left: lim - sp, pct: sp / lim * 100 } }));
+  return Object.entries(KINDS).flatMap(([k, K]) => K.names.filter(p => K.limits()[p] > 0).map(p => { const lim = limitOf(k, p), sp = spentBy(k, p); return { k, key: p, p: K.label(p), lim, sp, left: lim - sp, pct: sp / lim * 100 } }));
 }
-function bmsg(s){ const cu = { cur: BC() }; return s.left >= 0 ? s.p + ': ' + money(cu, s.left) + ' left of ' + money(cu, s.lim) + ' (' + Math.round(s.pct) + '% used, ' + daysLeft() + ' days to go)' : s.p + ': over budget by ' + money(cu, -s.left) }
+function bmsg(s){ const cu = { cur: BC() }; if (!s.lim) return s.p + ': nothing left this month, because last month went over'; return s.left >= 0 ? s.p + ': ' + money(cu, s.left) + ' left of ' + money(cu, s.lim) + ' (' + Math.round(s.pct) + '% used, ' + daysLeft() + ' days to go)' : s.p + ': over budget by ' + money(cu, -s.left) }
 function notify(title, body, ms){ toast(title + '\n' + body, ms || 9000); try { if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body }) } catch(e){} }
 function digest(manual){
   const l = urgent().map(b => b.name + ': ' + billState(b).text.toLowerCase()).concat(bstat().map(bmsg));
@@ -715,12 +717,14 @@ function budgetStrip(){
 function drawBud(){
   const c = $('#content'), cu = { cur: BC() }, none = items.filter(i => !i.pay && i.date && i.date.slice(0,7) === ym()).length;
   const rows = k => KINDS[k].names.map(p => {
-    const lim = +KINDS[k].limits()[p] || 0, sp = spentBy(k, p), pct = lim ? Math.min(100, sp / lim * 100) : 0, left = lim - sp;
-    return '<div><div class="row lim"><b>' + esc(p) + '</b><input class="bin" data-k="' + k + '" data-p="' + esc(p) + '" type="number" min="0" step="any" placeholder="No limit" value="' + (lim || '') + '" aria-label="' + esc(KINDS[k].label(p)) + ' monthly budget"><span class="fine">Spent ' + money(cu, sp) + '</span></div>' +
-      (lim ? '<div class="btrack"><i style="width:' + pct + '%;' + (sp > lim ? 'background:var(--bad)' : pct >= 80 ? 'background:var(--warn)' : '') + '"></i></div><div class="fine" style="margin-top:4px">' + (left >= 0 ? money(cu, left) + ' left, about ' + money(cu, left / daysLeft()) + ' a day for ' + daysLeft() + ' days' : 'Over by ' + money(cu, -left)) + '</div>' : '') + '</div>';
+    const set = +KINDS[k].limits()[p] || 0, off = set ? +KINDS[k].off()[p] || 0 : 0, lim = limitOf(k, p), sp = spentBy(k, p), pct = lim ? Math.min(100, sp / lim * 100) : sp ? 100 : 0, left = lim - sp;
+    return '<div><div class="row lim"><b>' + esc(p) + '</b><input class="bin" data-k="' + k + '" data-p="' + esc(p) + '" type="number" min="0" step="any" placeholder="No limit" value="' + (set || '') + '" aria-label="' + esc(KINDS[k].label(p)) + ' monthly budget"><span class="fine">Spent ' + money(cu, sp) + '</span></div>' +
+      (off ? '<div class="carry"><span aria-hidden="true">↘</span> ' + money(cu, off) + ' less this month, because last month went over. ' + money(cu, lim) + ' to spend.</div>' : '') +
+      (set ? '<div class="btrack"><i style="width:' + pct + '%;' + (sp > lim ? 'background:var(--bad)' : pct >= 80 ? 'background:var(--warn)' : '') + '"></i></div><div class="fine" style="margin-top:4px">' + (left >= 0 ? money(cu, left) + ' left, about ' + money(cu, left / daysLeft()) + ' a day for ' + daysLeft() + ' days' : 'Over by ' + money(cu, -left) + (acct.carry_over ? ', which lowers next month’s budget' : '')) + '</div>' : '') + '</div>';
   }).join('');
   let h = '<div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Monthly budgets</h2><button class="btn sm" id="bSug">Suggest budgets</button></div><p class="fine" style="margin-bottom:18px">Limits reset every month and count receipts dated ' + ym() + '. Use either list or both.</p><div class="cols"><div><h2>By payment method</h2>' +
     (none ? '<p class="fine">' + none + ' receipt' + (none > 1 ? 's' : '') + ' without a payment method not counted here.</p>' : '') + '<div class="bars" style="gap:16px">' + rows('pay') + '</div></div><div><h2>By category</h2><div class="bars" style="gap:16px">' + rows('cat') + '</div></div></div>';
+  h += '<div class="dots"></div><h2>When you go over</h2><label class="check"><input type="checkbox" id="bCarry"' + (acct.carry_over ? ' checked' : '') + '>Take what I overspend off next month’s budget</label><p class="fine">Next month’s limit is lowered by what you went over, at most 30% of it. More than that is left out. Your year plan does the same over the following months.</p>';
   const W = [['new','Only the 80% and 100% alerts'],['daily','Once a day when I open the app'],['30','Every 30 minutes while open'],['120','Every 2 hours while open']];
   h += '<div class="dots"></div><h2>Reminders</h2><label class="f"><span>How often should I tell you about bills and budgets?</span><select id="bWhen">' + W.map(w => '<option value="' + w[0] + '" ' + (w[0] === bud.when ? 'selected' : '') + '>' + w[1] + '</option>').join('') + '</select></label><div class="row"><button class="btn sm" id="bPerm">Allow device notifications</button><button class="btn ghost sm" id="bTest">Remind me now</button></div><p class="fine">Reminders show while this page is open in a browser tab. A web page can’t notify you once it’s closed. Alerts at 80% and 100% of a budget always appear when you add a receipt.</p>';
   c.innerHTML = h;
@@ -728,6 +732,10 @@ function drawBud(){
   $('#bWhen').onchange = e => { bud.when = e.target.value; saveBud(); startRem(); toast('Reminder schedule saved.') };
   $('#bTest').onclick = () => digest(true);
   $('#bSug').onclick = suggestBudgets;
+  $('#bCarry').onchange = async e => {
+    try { acct = await api('/api/account', 'PUT', { carry_over: e.target.checked }); await load(); if (user) { draw(); toast(acct.carry_over ? 'Going over a budget now lowers next month’s.' : 'Each month now starts with the full budget.') } }
+    catch(err){ if (user) { e.target.checked = !e.target.checked; toast(err.message) } }
+  };
   $('#bPerm').onclick = () => {
     try {
       if (!('Notification' in window)) { toast('This browser can’t show device notifications. You’ll still see alerts inside the app.'); return }
@@ -750,18 +758,7 @@ async function suggestBudgets(){
   document.querySelectorAll('[data-s]').forEach(x => x.oninput = total); total();
 }
 
-/* ---------- savings goals ---------- */
-function drawGoals(){
-  const c = $('#content'), sum = k => goals.reduce((a,g) => a + (g[k] || 0), 0);
-  c.innerHTML = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">Savings goals</h2><button class="btn sm" id="gNew">Add a goal</button></div>' +
-    (goals.length ? '<div class="stats"><div class="stat"><small>Saved so far</small><div class="mono">' + money({}, sum('saved')) + '</div></div><div class="stat"><small>Put in this month</small><div class="mono">' + money({}, sum('this_month')) + '</div></div></div><div class="stack">' + goals.map(g => {
-      const pct = Math.max(0, Math.min(100, g.saved / g.target * 100)), done = g.saved >= g.target, need = g.monthly == null ? 0 : Math.max(0, g.monthly - g.this_month), late = g.due && !done && g.due < today();
-      return '<div class="bill" data-id="' + g.id + '"><div><b>' + esc(g.name) + '</b><span class="fine">' + money({}, g.saved) + ' of ' + money({}, g.target) + (g.due ? ', by ' + g.due : '') + '</span></div><span class="tag ' + (done ? 'ok' : late ? 'dup' : need ? 'rev' : 'ok') + '">' + (done ? 'Reached' : late ? 'Date passed' : Math.floor(pct) + '% saved') + '</span><div class="acts"><button class="btn sm" data-do="add">Add money</button><button class="btn ghost sm" data-do="edit" aria-label="Edit ' + esc(g.name) + '">Edit</button></div><div class="wideline"><div class="btrack" role="progressbar" aria-label="' + esc(g.name) + '" aria-valuenow="' + Math.floor(pct) + '"><i style="width:' + pct + '%"></i></div><span class="fine">' +
-        (done ? 'You reached this goal.' : g.monthly == null || late ? money({}, g.target - g.saved) + ' to go' : need ? 'Put in ' + money({}, need) + ' more this month to stay on track' : 'On track: this month’s ' + money({}, g.monthly) + ' is in') + '</span></div></div>' }).join('') + '</div>'
-      : '<div class="empty"><b>No goals yet</b><br>Pick something to save for, and see how much to put aside each month.</div>');
-  $('#gNew').onclick = () => openGoal({ name: '', target: null, due: '' });
-  c.querySelectorAll('.bill').forEach(el => { const g = goals.find(x => x.id === +el.dataset.id); el.querySelector('[data-do=edit]').onclick = () => openGoal(g); el.querySelector('[data-do=add]').onclick = () => openMoney(g) });
-}
+/* ---------- forms in the modal (goals.js has the goals page) ---------- */
 // Opens a form in the modal. save runs on submit and resolves to a message for the user.
 function openForm(label, html, save){
   const m = $('#modal'); m.hidden = false;
@@ -774,26 +771,6 @@ function openForm(label, html, save){
   };
   return close;
 }
-const keepGoal = g => { goals = goals.some(x => x.id === g.id) ? goals.map(x => x.id === g.id ? g : x) : [...goals, g] };
-function openGoal(g){
-  const close = openForm(g.id ? 'Edit goal' : 'Add a savings goal',
-    '<label class="f"><span>What are you saving for?</span><input id="gN" required maxlength="100" value="' + esc(g.name) + '"></label><div class="two"><label class="f"><span>How much (' + esc(BC()) + ')</span><input id="gT" type="number" min="0.01" step="0.01" required value="' + (g.target ?? '') + '"></label><label class="f"><span>By when (optional)</span><input id="gD" type="date" value="' + (g.due || '') + '"></label></div><div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button>' + (g.id ? '<button type="button" class="btn danger" id="gDel" style="margin-left:auto">Delete</button>' : '') + '</div>',
-    async () => { keepGoal(await api('/api/goals' + (g.id ? '/' + g.id : ''), g.id ? 'PUT' : 'POST', { name: $('#gN').value, target: +$('#gT').value, due: $('#gD').value || null })); return 'Goal saved.' });
-  if (g.id) $('#gDel').onclick = async () => {
-    if (!confirm('Delete this goal and its history?')) return;
-    try { await api('/api/goals/' + g.id, 'DELETE'); goals = goals.filter(x => x.id !== g.id); close() } catch(e){ if (user) toast('Not deleted. ' + e.message) }
-  };
-}
-function openMoney(g){
-  openForm('Add money to ' + g.name,
-    '<div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="gA" type="number" step="0.01" required value="' + (g.monthly > g.this_month ? (g.monthly - g.this_month).toFixed(2) : '') + '"></label><label class="f"><span>Date</span><input id="gW" type="date" required value="' + today() + '"></label></div><p class="fine">To take money out, type a minus sign before the amount.</p><div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button></div>' +
-    (g.entries.length ? '<div class="sect"><h2>History</h2>' + g.entries.map(e => '<div class="row hist"><span>' + e.date + '</span><span class="num">' + (e.amount < 0 ? '−' : '') + money({}, Math.abs(e.amount)) + '</span><button type="button" class="link" data-e="' + e.id + '">Remove</button></div>').join('') + '</div>' : ''),
-    async () => { keepGoal(await api('/api/goals/' + g.id + '/entries', 'POST', { amount: +$('#gA').value, date: $('#gW').value })); return 'Saved.' });
-  document.querySelectorAll('[data-e]').forEach(b => b.onclick = async () => {
-    try { const d = await api('/api/goals/' + g.id + '/entries/' + b.dataset.e, 'DELETE'); keepGoal(d); if (user) openMoney(d) } catch(e){ if (user) toast(e.message) }
-  });
-}
-
 /* ---------- account: settings, reminders, the shared household and installing ---------- */
 let invite = null, installer = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (user && view === 'acc') draw() });
@@ -948,11 +925,68 @@ async function openImport(file){
   };
 }
 
-/* ---------- background: blank receipts drifting up ---------- */
-for (let n = 0; n < 12; n++) {
+/* ---------- the landing page around the sign-in form ---------- */
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
+  resetToken = ''; setMode(b.dataset.go);
+  $('.slip').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'center' });
+  setTimeout(() => $(b.dataset.go === 'up' ? '#aName' : '#aEmail').focus({ preventScroll: true }), calm.matches ? 0 : 500);
+});
+// Sections slide in as they come into view; cards in a grid one after another.
+document.querySelectorAll('.fgrid .rv, .steps .rv, .faq .rv').forEach(el => el.style.setProperty('--i', [...el.parentNode.children].indexOf(el) % 4));
+if ('IntersectionObserver' in window) {
+  const seen = new IntersectionObserver(l => l.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target) } }), { rootMargin: '0px 0px -6% 0px' });
+  document.querySelectorAll('.rv').forEach(el => seen.observe(el));
+} else document.querySelectorAll('.rv').forEach(el => el.classList.add('in'));
+
+/* ---------- background: colour that leans towards the pointer, coins and blank receipts floating up ---------- */
+(() => {
+  const bg = $('#bg'), sky = $('#sky'), g = sky.getContext('2d');
+  let W = 0, H = 0, coins = [], ink = {}, px = 0, py = 0, sx = 0, sy = 0, last = 0, frame = 0, queued = false;
+  const read = () => { const s = getComputedStyle(root), v = n => s.getPropertyValue(n).trim(); ink = { coin: v('--glow'), mark: v('--onglow'), alpha: root.dataset.theme === 'dark' ? .2 : .34 } };
+  // z is the depth: near coins are bigger, faster, clearer and move more with the pointer.
+  const coin = anywhere => { const z = .3 + Math.random() * .7; return { x: Math.random() * W, y: anywhere ? Math.random() * H : H + 30, z, r: 6 + z * 13, v: 5 + z * 18, turn: Math.random() * 6.3, tv: .3 + Math.random() * 1.1, sway: Math.random() * 6.3 } };
+  function size(){
+    const r = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    sky.width = W * r; sky.height = H * r; sky.style.width = W + 'px'; sky.style.height = H + 'px'; g.setTransform(r, 0, 0, r, 0, 0);
+    const n = Math.max(8, Math.min(30, Math.round(W * H / 50000)));
+    while (coins.length < n) coins.push(coin(true)); coins.length = n;
+  }
+  function paint(dt){
+    g.clearRect(0, 0, W, H); sx += (px - sx) * .04; sy += (py - sy) * .04;
+    const mark = BC().length > 2 ? '¤' : BC(), drift = scrollY * .15;
+    for (const c of coins) {
+      c.y -= c.v * dt; c.turn += c.tv * dt; c.sway += dt * .5;
+      const x = c.x + Math.sin(c.sway) * 14 * c.z + sx * 36 * c.z;
+      let y = c.y - drift * c.z + sy * 36 * c.z;
+      if (y < -30) { Object.assign(c, coin(false)); c.y += drift * c.z; y = H + 30 }
+      if (y > H + 60) c.y -= H + 90;
+      const face = Math.cos(c.turn); // the coin spins, so it is seen from the side now and then
+      g.save(); g.translate(x, y); g.scale(Math.max(.14, Math.abs(face)), 1); g.globalAlpha = ink.alpha * (.45 + c.z * .55);
+      g.fillStyle = ink.coin; g.beginPath(); g.arc(0, 0, c.r, 0, 6.3); g.fill();
+      g.strokeStyle = ink.mark; g.globalAlpha *= .45; g.lineWidth = Math.max(1, c.r * .12); g.beginPath(); g.arc(0, 0, c.r * .74, 0, 6.3); g.stroke();
+      if (Math.abs(face) > .5 && face > 0) { g.fillStyle = ink.mark; g.font = '800 ' + Math.round(c.r * 1.05) + 'px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(mark, 0, c.r * .08) }
+      g.restore();
+    }
+  }
+  function tick(t){ const dt = Math.min(.05, last ? (t - last) / 1000 : 0); last = t; paint(dt); frame = requestAnimationFrame(tick) }
+  // Runs only while the page can be seen, and stands still for people who turned motion off.
+  function run(){ cancelAnimationFrame(frame); last = 0; if (calm.matches) paint(0); else if (!document.hidden) frame = requestAnimationFrame(tick) }
+  addEventListener('pointermove', e => {
+    px = e.clientX / W * 2 - 1; py = e.clientY / H * 2 - 1;
+    if (!queued && !calm.matches) { queued = true; requestAnimationFrame(() => { queued = false; bg.style.setProperty('--mx', px.toFixed(3)); bg.style.setProperty('--my', py.toFixed(3)) }) }
+  }, { passive: true });
+  addEventListener('resize', () => { size(); if (calm.matches) paint(0) });
+  addEventListener('scroll', () => { if (calm.matches) paint(0) }, { passive: true });
+  document.addEventListener('visibilitychange', run);
+  calm.addEventListener('change', run);
+  new MutationObserver(() => { read(); if (calm.matches) paint(0) }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  read(); size(); run();
+})();
+
+for (let n = 0; n < 9; n++) {
   const b = document.createElement('b'), rnd = (a, z) => a + Math.random() * (z - a), t = rnd(28, 60);
   // A negative delay starts each slip part-way up, so the screen is never empty.
-  Object.entries({ l: n * 8.4 + rnd(-2, 2) + '%', w: rnd(44, 120) + 'px', a: rnd(-24, 24) + 'deg', t: t + 's', d: -rnd(0, t) + 's' }).forEach(([k, v]) => b.style.setProperty('--' + k, v));
+  Object.entries({ l: n * 11 + rnd(-2, 2) + '%', w: rnd(44, 120) + 'px', a: rnd(-24, 24) + 'deg', t: t + 's', d: -rnd(0, t) + 's' }).forEach(([k, v]) => b.style.setProperty('--' + k, v));
   $('#bg').append(b);
 }
 

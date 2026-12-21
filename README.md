@@ -17,7 +17,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - **A quiz that adapts to you:** a small machine learning model picks each question from your earlier answers, can ask about your own shops, goals and income, and works out what kind of spender you are. It also looks at your real spending, and learns from everyone’s answers together
 - **Made for your life:** students are asked about pocket money and semester breaks, retired people about their pension, and so on, with ideas to save for and questions for Buddy that fit
 - **Can I buy it?** Fill in your salary and the price of a car or anything else, and see what to save each month, whether that is realistic and how long it takes
-- Savings goals, with how much to put aside each month
+- **Goals and dreams** of every kind: something for the home like a recliner sofa, travel, money set aside, a business of your own, learning, family events or health. Ideas to start from fit your kind of life, the sort of goal is guessed as you type, and "Plan with Buddy" asks the chatbot how to get there
 - Shared household: family members see and add to the same receipts and bills
 - Email reminders for monthly bills, and password reset by email
 - "Needs review" flag for uncertain reads, "Possible duplicate" flag for repeats
@@ -30,7 +30,7 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - **What stands out:** price rises, unusually large purchases and spending that differs from earlier months
 - **Download everything** as one ZIP file: a spreadsheet, all photos, and your budgets, bills, goals and income
 - First steps on the home page for new accounts
-- Monthly budgets per payment method and per category, with 80% / 100% alerts and reminders
+- Monthly budgets per payment method and per category, with 80% / 100% alerts and reminders. Going over takes the difference off the next month (at most 30% of the limit), in the year plan too; a switch on the Budgets page turns this off
 - Trash with Undo: deleted receipts can be restored for 30 days
 - Select several receipts to set their category or payment method, add a tag, or delete them
 - Import receipts from a CSV file, with a preview and duplicates skipped
@@ -38,6 +38,8 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Printable monthly report (print it or save it as PDF)
 - Export to CSV, either everything or just the filtered receipts
 - Light and dark mode for the whole site, background included, with a switch on every page
+- A moving background of coins and receipts that leans towards the pointer, and stands still when the device asks for less motion
+- A landing page around the sign-in form that explains every feature
 - Can be installed as an app on a phone or computer
 - Change your name or password, or delete your account
 - Batch script: turn a folder of receipt photos into a CSV
@@ -57,7 +59,7 @@ bill-to-receipt-organizer/
 │   │   ├── reminders.py  Emails about monthly bills
 │   │   ├── receipts.py   Receipts and budgets API
 │   │   ├── bills.py      Monthly bills API
-│   │   ├── goals.py      Savings goals API
+│   │   ├── goals.py      Goals API, and the sort of goal a name suggests
 │   │   ├── month.py      Income, forecast, budget suggestions and what stands out
 │   │   ├── year.py       Quiz, year plan and "Can I buy it?"
 │   │   ├── persona.py    Machine learning model behind the quiz
@@ -85,6 +87,7 @@ bill-to-receipt-organizer/
 │   ├── js/app.js
 │   ├── js/chat.js        Buddy, the chatbot
 │   ├── js/year.js        Quiz and year plan
+│   ├── js/goals.js       Goals and dreams
 │   ├── sw.js             Lets the site be installed
 │   ├── manifest.webmanifest
 │   └── icons/

@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 from . import persona
 from .auth import CurrentUser, Db
 from .db import Bill, Goal, GoalEntry, Income, Receipt, User, YearPlan, shared_ids
-from .goals import goal_out
+from .goals import goal_out, guess
 from .money import Totals, share
 from .month import _back, _days
-from .receipts import Limit, Month
+from .receipts import CARRY_MOST, Limit, Month
 
 # How much bigger the budget of a vacation month is than that of other months.
 TRIPS = {"simple": 1.25, "comfortable": 1.5, "big": 2.0}
@@ -218,14 +218,24 @@ def year_out(db: Session, user: User, today: dt.date | None = None) -> dict:
             Receipt.date.between(dt.date.fromisoformat(first + "-01"), dt.date.fromisoformat(f"{last}-{_days(last)}")))):
         if f"{r.date:%Y-%m}" in spent:
             spent[f"{r.date:%Y-%m}"].add(r.currency, share(r))
-    months, kept, lowest = [], 0.0, None
+    # Going over a month's budget takes the difference off the next months, at most CARRY_MOST of each.
+    # Months so far count what was really spent when that was more, so savings are never overstated.
+    months, kept, lowest, owed = [], 0.0, None, 0.0
     for m in saved:
-        comes = regular + extra.get(m["month"], 0)
-        kept += comes - m["budget"]
+        comes, taken = regular + extra.get(m["month"], 0), 0.0
+        if owed and user.carry_over:
+            taken = min(owed, m["budget"] * CARRY_MOST)
+            owed -= taken
+        to_spend = round(m["budget"] - taken, 2)
+        used, over = to_spend, 0.0
+        if m["month"] in spent:
+            over = max(0.0, spent[m["month"]].total - to_spend)
+            used, owed = to_spend + over, owed + over
+        kept += comes - used
         if kept < -0.5 and (not lowest or kept < -lowest["amount"]):
             lowest = {"month": m["month"], "amount": round(-kept, 2)}
-        months.append({**m, "income": round(comes, 2), "saving": round(comes - m["budget"], 2), "saved_by_then": round(kept, 2),
-                       "spent": round(spent[m["month"]].total, 2) if m["month"] in spent else None})
+        months.append({**m, "to_spend": to_spend, "taken_off": round(taken, 2), "over": round(over, 2), "income": round(comes, 2), "saving": round(comes - used, 2),
+                       "saved_by_then": round(kept, 2), "spent": round(spent[m["month"]].total, 2) if m["month"] in spent else None})
 
     # When the goals are reached if the plan is kept from now on. What a later vacation uses up doesn't count.
     ahead, sums, so_far = [m for m in months if m["month"] >= now], [], 0.0
@@ -250,7 +260,7 @@ def year_out(db: Session, user: User, today: dt.date | None = None) -> dict:
                         "mix": [{"kind": k, "name": KINDS[k][0], "percent": round(v * 100)} for k, v in p["mix"].items()]},
         "tips": [TIPS[answers["work"]], TIPS[kind]], "this_month": now, "ended": now > last, "months": months,
         "income_in_total": round(sum(m["income"] for m in months), 2), "budget_in_total": round(sum(m["budget"] for m in months), 2),
-        "saved_in_total": round(kept, 2), "short": lowest, "goals": goals,
+        "saved_in_total": round(kept, 2), "short": lowest, "goals": goals, "carry_over": user.carry_over, "not_taken_off": round(owed, 2) if user.carry_over else 0,
     }
 
 
@@ -273,7 +283,7 @@ def save_quiz(db: Session, user: User, body: QuizIn, today: dt.date | None = Non
         raise HTTPException(422, "Fill in how much money comes in each month, so the plan can be worked out.")
     if body.goal:
         last = _back(today, 1 - body.goal.months)
-        g = Goal(user_id=user.id, name=body.goal.name, target=body.goal.target, due=dt.date.fromisoformat(f"{last}-{_days(last)}"))
+        g = Goal(user_id=user.id, name=body.goal.name, kind=guess(body.goal.name), target=body.goal.target, due=dt.date.fromisoformat(f"{last}-{_days(last)}"))
         if body.goal.saved >= 0.01:  # dated before this month, because it doesn't come out of this month's money
             g.entries = [GoalEntry(date=today.replace(day=1) - dt.timedelta(days=1), amount=body.goal.saved)]
         db.add(g)

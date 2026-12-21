@@ -12,7 +12,7 @@ from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
-from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text
+from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text, true
 from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
@@ -50,6 +50,8 @@ class User(Base):
     rates: Mapped[str | None] = mapped_column(String(1000))  # JSON: what one unit of another currency is worth
     # Id of the household's owner, also set on the owner. Empty when not sharing. See account.py.
     household_id: Mapped[int | None]
+    # Whether going over a budget takes the difference off the next month. See carried() in receipts.py.
+    carry_over: Mapped[bool] = mapped_column(default=True, server_default=true())
     busy_until: Mapped[dt.datetime | None]  # set while Buddy is answering; see _Lock in assistant.py
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
 
@@ -115,6 +117,7 @@ class Budget(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     payment: Mapped[str] = mapped_column(String(10), primary_key=True)
     monthly_limit: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    since: Mapped[str | None] = mapped_column(String(7))  # month it was first set; empty for budgets from before this was kept
     # The last alert shown, so each level fires once per month.
     alert_month: Mapped[str | None] = mapped_column(String(7))
     alert_level: Mapped[int | None]
@@ -125,6 +128,7 @@ class CategoryBudget(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     category: Mapped[str] = mapped_column(String(30), primary_key=True)
     monthly_limit: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    since: Mapped[str | None] = mapped_column(String(7))
     alert_month: Mapped[str | None] = mapped_column(String(7))
     alert_level: Mapped[int | None]
 
@@ -155,6 +159,7 @@ class Goal(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str | None] = mapped_column(String(20))  # see TYPES in goals.py; empty for goals from before
     target: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     due: Mapped[dt.date | None] = mapped_column(Date)
     entries: Mapped[list["GoalEntry"]] = relationship(

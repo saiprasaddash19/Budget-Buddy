@@ -30,6 +30,7 @@ class Settings(BaseModel):
     """Only the settings that are sent are changed."""
 
     email_reminders: bool | None = None
+    carry_over: bool | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
     currency: Currency | None = None
     rates: dict[Currency, Annotated[float, Field(gt=0, le=1_000_000, allow_inf_nan=False)]] | None = Field(None, max_length=20)
@@ -54,6 +55,7 @@ def _account(db: Session, user: User) -> dict:
         "email": user.email,
         "name": user.name,
         "email_reminders": user.email_reminders,
+        "carry_over": user.carry_over,
         "currency": user.currency,
         "rates": json.loads(user.rates) if user.rates else {},
         "mail_ready": mail.configured(),

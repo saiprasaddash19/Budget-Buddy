@@ -1,7 +1,7 @@
 // Makes the site installable and lets it open without a connection.
 // Only the page itself is kept. Receipts and everything else under /api are never cached.
-const CACHE = 'budget-buddy-2';
-const SHELL = ['/', '/css/styles.css', '/js/app.js', '/js/chat.js', '/js/year.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'budget-buddy-3';
+const SHELL = ['/', '/css/styles.css', '/js/app.js', '/js/chat.js', '/js/year.js', '/js/goals.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

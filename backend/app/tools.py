@@ -207,15 +207,16 @@ def overview(ctx: Context, _: Nothing):
     start = today.replace(day=1)
     end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
     month = ctx.db.scalars(_mine(ctx).where(Receipt.date.between(start, end))).all()
-    budgets = []
+    budgets, taken = [], receipts_api.carried(ctx.db, me, today)
     for table, key in ((Budget, "payment"), (CategoryBudget, "category")):
         for b in ctx.db.scalars(select(table).where(table.user_id == me.id)):
             t = Totals(me)
             for r in month:
                 if getattr(r, key) == getattr(b, key):
                     t.add(r.currency, share(r))
-            limit = float(b.monthly_limit)
-            budgets.append({"kind": key, "name": getattr(b, key), "monthly_limit": limit, "spent": t.out(), "left": round(limit - t.total, 2)})
+            off = taken[key].get(getattr(b, key), 0)
+            limit = float(b.monthly_limit) - off
+            budgets.append({"kind": key, "name": getattr(b, key), "monthly_limit": limit, "taken_off_for_last_month": off, "spent": t.out(), "left": round(limit - t.total, 2)})
     bills = ctx.db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(me))).order_by(Bill.due_day)).all()
     goals = ctx.db.scalars(select(Goal).where(Goal.user_id == me.id).order_by(Goal.id)).all()
     return {
@@ -461,7 +462,7 @@ def set_budget(ctx: Context, a: SetBudget):
     elif row:
         row.monthly_limit, row.alert_month, row.alert_level = a.monthly_limit, None, None
     else:
-        ctx.db.add(table(user_id=ctx.user.id, monthly_limit=a.monthly_limit, **{a.kind: a.name}))
+        ctx.db.add(table(user_id=ctx.user.id, monthly_limit=a.monthly_limit, since=f"{dt.date.today():%Y-%m}", **{a.kind: a.name}))
     ctx.db.commit()
     done = f"Removed the {a.name} budget" if a.monthly_limit is None else f"Set the {a.name} budget to {money(ctx.user.currency, a.monthly_limit)} a month"
     return {"ok": True}, done
@@ -472,6 +473,7 @@ class SaveGoal(Args):
     name: str = Field(min_length=1, max_length=100)
     target: Limit
     due: dt.date | None = Field(None, description="When the user wants to have the money")
+    kind: goals_api.Kind | None = Field(None, description="What sort of goal it is. Worked out from the name when left out")
 
 
 def save_goal(ctx: Context, a: SaveGoal):
@@ -591,7 +593,7 @@ ADD = "Save one or more receipts or bills that were paid. Use this for every rec
 COMMON = [
     Tool("search_receipts", "Find saved receipts and their total. Also gives the ids that other tools need.", Search, search),
     Tool("summarize_spending", "Total spending between two dates, split by category, payment method, vendor, month, single item or the person who added it. Use this for totals instead of adding up receipts yourself.", Summary, summarize, doing="Adding up your spending"),
-    Tool("get_bills_budgets_goals", "The user's monthly bills with what is due, budgets with what is left this month, savings goals, currency and exchange rates.", Nothing, overview, doing="Checking your bills and budgets"),
+    Tool("get_bills_budgets_goals", "The user's monthly bills with what is due, budgets with what is left this month (less what going over last month took off), savings goals, currency and exchange rates.", Nothing, overview, doing="Checking your bills and budgets"),
     Tool("get_month_plan", "This month at a glance: income, money spent, bills still to pay, money left and what that is per day, a forecast for the end of the month, budgets heading over their limit, payments that look like monthly bills, suggested budgets from past months, what stands out such as price rises, who still owes the user money for split bills, and warranties that end soon. Use this for questions about affording something, saving more or making a budget.", Nothing, month_plan, doing="Working out your month"),
     Tool("get_year_plan", "The user's year plan: their quiz answers and money personality, a budget for each of 12 months with bigger ones for vacations, what was spent, what is saved by then, and when each savings goal is reached. answers is null when the user has no plan yet.", Nothing, year_plan, doing="Looking at your year"),
     Tool("can_i_buy", "Whether a salary is enough to save for something such as a car in a number of months: what to save each month, whether that is realistic with the bills and other goals, how long it would take, and the highest price that fits. Changes nothing.", CanIBuy, can_i_buy, doing="Working out if you can buy it"),

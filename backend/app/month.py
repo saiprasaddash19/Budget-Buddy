@@ -21,7 +21,7 @@ from .auth import CurrentUser, Db
 from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids
 from .extract import CATEGORIES
 from .money import Totals, money, share
-from .receipts import Limit, Month
+from .receipts import Limit, Month, carried
 
 HISTORY = 3  # complete months that averages and suggestions are based on
 PRIOR_DAYS = 10  # how much past months count in the forecast, so one big day early on doesn't run away with it
@@ -214,6 +214,7 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
         return pick(per_month[month]) + pick(due) + max(0.0, daily) * after
 
     limits = {b.category: float(b.monthly_limit) for b in db.scalars(select(CategoryBudget).where(CategoryBudget.user_id == user.id))}
+    taken = carried(db, user, today)["category"]
     incomes = db.scalars(select(Income).where(Income.user_id == user.id, or_(Income.month.is_(None), Income.month >= month)).order_by(Income.id)).all()
     income = sum(float(i.amount) for i in incomes if i.month in (None, month))
     saved = max(0.0, sum(float(a) for a in db.scalars(
@@ -228,8 +229,8 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
         "bills_to_pay": round(to_pay, 2), "bills_without_amount": unknown, "put_into_goals": round(saved, 2),
         "left": None if left is None else round(left, 2), "left_per_day": None if left is None else round(max(0.0, left) / (after + 1), 2),
         "forecast": round(forecast(), 2),
-        "budgets_at_risk": [{"category": c, "limit": v, "spent": round(per_month[month][c], 2), "forecast": round(f, 2)}
-                            for c, v in limits.items() if (f := forecast(c)) > v],
+        "budgets_at_risk": [{"category": c, "limit": round(v - taken.get(c, 0), 2), "taken_off": taken.get(c, 0), "spent": round(per_month[month][c], 2), "forecast": round(f, 2)}
+                            for c, v in limits.items() if (f := forecast(c)) > v - taken.get(c, 0)],
         "looks_like_bills": _repeating(full, bills, today),
         "stands_out": _stands_out(rows, bills, past, today, totals.home),
         "owed_to_you": _owed(db, user),
