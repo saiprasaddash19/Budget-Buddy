@@ -7,17 +7,17 @@ let calc = null; // what was typed into "Can I buy it?", with its answer
 function resetYear(){ calc = null }
 
 /* ---------- made for the kind of life the user has ---------- */
-// pay: what their money is called. ask and hint: the question about it. off: about vacations. buy: ideas to save for. chat: what to ask Buddy.
+// eg: an example income, in India in rupees and in the US in dollars (see local() in app.js). pay: what their money is called. ask and hint: the question about it. off: about vacations. buy: ideas to save for. chat: what to ask Buddy.
 const LIVES = {
-  salaried: { pay: 'salary', ask: 'What is your monthly salary?', hint: 'Count what reaches your bank account, after tax.', eg: 50000, months: 12,
+  salaried: { pay: 'salary', ask: 'What is your monthly salary?', hint: 'Count what reaches your bank account, after tax.', eg: [50000, 4000], months: 12,
     off: 'When do you take your vacation?', offHint: 'Think of long weekends and festivals too.', buy: ['Car', 'Bike', 'Home down payment', 'New phone', 'Wedding'], chat: 'How much of my salary should I save?' },
-  self: { pay: 'income', ask: 'What do you earn in a normal month?', hint: 'Does it go up and down? Take the average of the last 6 months.', eg: 60000, months: 12,
+  self: { pay: 'income', ask: 'What do you earn in a normal month?', hint: 'Does it go up and down? Take the average of the last 6 months.', eg: [60000, 5000], months: 12,
     off: 'When do you take time off work?', offHint: 'Those months may bring in less too.', buy: ['Emergency fund', 'Work equipment', 'Car', 'Laptop'], chat: 'How do I plan when my income changes?' },
-  student: { pay: 'pocket money', ask: 'How much pocket money do you get each month?', hint: 'Count money from home, a scholarship and small jobs together.', eg: 5000, months: 6,
+  student: { pay: 'pocket money', ask: 'How much pocket money do you get each month?', hint: 'Count money from home, a scholarship and small jobs together.', eg: [5000, 400], months: 6,
     off: 'When are your semester breaks or trips?', offHint: 'Going home, a trip with friends or a college fest all count.', buy: ['Laptop', 'Phone', 'Trip with friends', 'Course fees', 'Bicycle'], chat: 'How do I make my pocket money last?' },
-  home: { pay: 'household money', ask: 'How much household money do you have each month?', hint: 'Count everything you manage for the family.', eg: 30000, months: 12,
+  home: { pay: 'household money', ask: 'How much household money do you have each month?', hint: 'Count everything you manage for the family.', eg: [30000, 3500], months: 12,
     off: 'When does the family travel?', offHint: 'School holidays and big festivals count too.', buy: ['Washing machine', 'Fridge', 'School fees', 'Jewellery', 'Family trip'], chat: 'Where can our household save money?' },
-  retired: { pay: 'pension', ask: 'How much is your monthly pension?', hint: 'Add interest or rent if you get that every month.', eg: 25000, months: 12,
+  retired: { pay: 'pension', ask: 'How much is your monthly pension?', hint: 'Add interest or rent if you get that every month.', eg: [25000, 2000], months: 12,
     off: 'When do you travel or have family over?', offHint: 'Visits and pilgrimages count too.', buy: ['Health fund', 'Pilgrimage', 'Home repairs', 'Gift for the family'], chat: 'How do I make my pension last the month?' }
 };
 const life = work => LIVES[work || (year && year.answers && year.answers.work)] || { ...LIVES.salaried, pay: 'income', ask: 'How much money comes in each month?', hint: '' };
@@ -49,12 +49,16 @@ async function openQuiz(first = {}){
   let at = 0, steps = [
     { html: () => choices('work', a) + (year.income_sources > 1
         ? '<p class="fine">About ' + money({}, year.income) + ' comes in each month, from the incomes on your home page.</p>'
-        : '<div id="qI" class="pop"><label class="f"><span class="big"></span><input name="income" type="number" min="0.01" step="any" required value="' + a.income + '"></label><p class="fine"></p></div>'),
+        : '<div id="qI" class="pop"><label class="f"><span class="big"></span><input name="income" type="number" min="0.01" step="any" required value="' + a.income + '"></label><p class="fine"></p><label class="row qcur"><span class="fine">In</span><select name="cur" aria-label="Your currency">' + [...new Set([BC(), ...Object.keys(CURS)])].map(x => '<option value="' + esc(x) + '"' + (x === BC() ? ' selected' : '') + '>' + esc(x) + ' ' + (CURS[x] ? CURS[x].name : '') + '</option>').join('') + '</select></label></div>'),
       after: f => {
         const box = $('#qI'); if (!box) return;
         const fit = () => { // the question about money speaks of a salary, pocket money or a pension
           const l = LIVES[f.work.value]; box.hidden = f.income.disabled = !l; if (!l) return;
-          box.querySelector('.big').textContent = l.ask + ' (' + BC() + ')'; box.querySelector('.fine').textContent = l.hint; f.income.placeholder = 'For example ' + l.eg;
+          const eg = local(...l.eg); box.querySelector('.big').textContent = l.ask + ' (' + BC() + ')'; box.querySelector('.fine').textContent = l.hint; f.income.placeholder = eg ? 'For example ' + eg : '';
+        };
+        // Another currency: saved straight away, so the plan and its examples are in it.
+        f.cur.onchange = async () => {
+          try { acct = await api('/api/account', 'PUT', { currency: f.cur.value, rates: {} }); fit() } catch(e){ if (user) { toast(e.message); f.cur.value = BC() } }
         };
         f.querySelectorAll('[name=work]').forEach(x => x.onchange = () => { fit(); box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop'); if (pointed) f.income.focus() }); fit();
       },
@@ -75,7 +79,7 @@ async function openQuiz(first = {}){
           $('#qL').textContent = !g.price ? '' : 'That is about ' + about(each) + ' a month' + (a.income > 0 ? part > 100 ? ', more than your ' + life(a.work).pay + '. Try more months.' : ', ' + part + '% of your ' + life(a.work).pay + (part > 50 ? '. That’s a lot, so try more months.' : '.') : '.');
         };
         f.what.oninput = show; $('#qG').oninput = sum; show();
-        f.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => { f.what.value = b.dataset.idea; show(); f.price.focus() });
+        f.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => { f.what.value = b.dataset.idea; if (!+f.price.value && priceOf(b.dataset.idea)) f.price.value = priceOf(b.dataset.idea); show(); f.price.focus() });
       },
       read: f => { a.goal = f.what.value.trim() ? { name: f.what.value.trim(), ...readGoal(f) } : null } }
   ];
@@ -188,6 +192,8 @@ function drawYear(){
     try { const d = await api('/api/year/months', 'PUT', { month: el.dataset.m, budget: v }); if (!user) return; year = d; if (view === 'year') drawYear() }
     catch(e){ if (user) toast('Not saved. ' + e.message) }
   });
+  // An idea from the list starts with a rough price in the user's currency.
+  $('#kF').what.addEventListener('change', e => { const f = e.target.form, p = priceOf(f.what.value); if (p && !+f.price.value) f.price.value = p });
   const f = $('#kF'), wire = () => {
     const b = $('#kG'); if (!b) return;
     b.onclick = async () => {

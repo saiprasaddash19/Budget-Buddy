@@ -12,7 +12,8 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Accounts, receipts, photos and budgets stored in Supabase (Postgres)
 - Scan with the camera, upload photos or PDF bills, drag and drop, or add manually
 - Notes and tags on receipts, and the single items on each bill
-- Several currencies, added up with exchange rates you set
+- **Rupees, dollars, euros, pounds, yen** and more: pick your currency when you sign up, and amounts, examples and goal ideas follow it. Today's exchange rates are fetched at a click or every day, there is a converter, and any other currency works with a rate you type in
+- **Emails that keep you on track:** a note when a budget reaches 80% or runs out, and a summary of last month on the 1st (spending, income, top categories, budgets and goals). See the summary any time on the account page
 - **Year plan:** a short quiz after signing in learns how you handle money and when you go on vacation, then sets a budget for each of 12 months, bigger for vacations and smaller for the rest. Buddy adapts to your answers too
 - **A quiz that adapts to you:** a small machine learning model picks each question from your earlier answers, can ask about your own shops, goals and income, and works out what kind of spender you are. It also looks at your real spending, and learns from everyone’s answers together
 - **Made for your life:** students are asked about pocket money and semester breaks, retired people about their pension, and so on, with ideas to save for and questions for Buddy that fit
@@ -38,6 +39,8 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Printable monthly report (print it or save it as PDF)
 - Export to CSV, either everything or just the filtered receipts
 - Light and dark mode for the whole site, background included, with a switch on every page
+- Days and months follow your own time zone, wherever the server is
+- Protected against abuse: limits on how often the site can be asked to do things, security headers on every page, and a code to quote when something goes wrong (see "Security and limits")
 - A moving background of coins and receipts that leans towards the pointer, and stands still when the device asks for less motion
 - A landing page around the sign-in form that explains every feature
 - Can be installed as an app on a phone or computer
@@ -56,7 +59,10 @@ bill-to-receipt-organizer/
 │   │   ├── auth.py       Accounts, sign-in limits and password reset
 │   │   ├── account.py    Account settings and shared households
 │   │   ├── mail.py       Sends email over SMTP
-│   │   ├── reminders.py  Emails about monthly bills
+│   │   ├── reminders.py  The daily job: emails about bills and budgets, summaries, rates
+│   │   ├── summary.py    The summary of a month, on the page and by email
+│   │   ├── rates.py      Today's exchange rates, from the European Central Bank
+│   │   ├── middleware.py Security headers, rate limits, request ids, size limit
 │   │   ├── receipts.py   Receipts and budgets API
 │   │   ├── bills.py      Monthly bills API
 │   │   ├── goals.py      Goals API, and the sort of goal a name suggests
@@ -84,6 +90,7 @@ bill-to-receipt-organizer/
 ├── frontend/             Static site, no build step
 │   ├── index.html
 │   ├── css/styles.css
+│   ├── js/theme.js       Light or dark, before the page appears
 │   ├── js/app.js
 │   ├── js/chat.js        Buddy, the chatbot
 │   ├── js/year.js        Quiz and year plan
@@ -180,7 +187,22 @@ Anyone who can use your computer account can reach the data this way without the
 
 ## Several currencies
 
-Totals, budgets, bills and goals are in your own currency, set on the account page. Give a rate there for every other currency on your receipts. Receipts without a rate are left out of the totals, and the page says how much was left out. Rates are not looked up online.
+Totals, budgets, bills and goals are in your own currency: ₹, $, €, £, ¥, A$, C$ or S$, chosen when you sign up and changed on the account page, or any other symbol you type in. Amounts are written the way that currency is: ₹12,34,567 in lakhs, ¥ without decimals.
+
+For receipts in other currencies, the account page fetches today's rates from the European Central Bank (through frankfurter.dev, free and without a key) at a click, or every day if you turn that on. You can also type a rate in. Receipts without a rate are left out of the totals, and the page says how much was left out. Changing your own currency clears the rates, because they were into the old one.
+
+## Security and limits
+
+`backend/app/middleware.py` runs around every request:
+
+- **Security headers:** a Content-Security-Policy that allows scripts only from the site itself (the page has no inline scripts) and styles and fonts also from Google Fonts, plus `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` (camera only for the site) and HSTS over HTTPS. Vercel serves the page itself, so `vercel.json` holds the same headers; a test checks they match.
+- **Rate limits** per visitor's address, counted in the database so they hold across Vercel's many copies: reading bills and Buddy 30 a minute, other changes 120 a minute, backups 10 an hour, fetching rates 30 an hour. Over the limit, the answer is 429 with `Retry-After`, and the page waits and goes on when reading a batch of bills. Sign-in, sign-up and password reset have their own, stricter limits. If the database can't count, requests go through.
+- **Request ids:** every answer has an `X-Request-ID` and a `Server-Timing` header. An unexpected error answers in JSON with that id, which is also in the log, so a problem can be found from what the user saw. Slow answers and errors are logged.
+- **Size limit:** requests over 40 MB are refused before they are read (Vercel's own limit is 4.5 MB).
+
+## The database
+
+Tables are created on first use, and new columns added. Data is kept in separate tables where it is looked up on its own: tags (`receipt_tags`), exchange rates (`exchange_rates`), budget emails already sent (`budget_mails`) and rate limit counts (`rate_limits`). Older versions kept tags and rates in a column; the server moves them over by itself when it starts, and that is safe to repeat. The items on a receipt and who shares it stay in the receipt's row, because they are only ever read and written with it.
 
 ## Install it as an app
 
@@ -192,7 +214,7 @@ The first row must hold column headings. Amount (or Total) is required, plus Dat
 
 ## Email (optional)
 
-Password reset and bill reminders need a mail account to send from. With Gmail, turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, and run this in `backend/`:
+Password reset, bill reminders, budget alerts and monthly summaries need a mail account to send from. With Gmail, turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, and run this in `backend/`:
 
 ```powershell
 .venv\Scripts\python -m scripts.setup_mail
@@ -225,8 +247,8 @@ Good to know:
 - The site on your own computer and the one online use the same database, so they show the same accounts and receipts.
 - Supabase's free plan holds 500 MB, which is mostly photos, and pauses a project that is hardly used for a week. It emails you first, and you can wake it up in its dashboard.
 - Don't load the sample data, because everyone can read the demo password.
-- Passwords can only be reset once email is set up: add `SMTP_USER` and `SMTP_PASSWORD` from `backend/.env` as environment variables too, and redeploy. Until then the reset link only appears in the logs on Vercel.
-- Bill reminders go out once a day, at about 8:30 in the morning in India. Days and months follow Indian time; set `TIME_ZONE` to change that, for example `UTC0`.
+- Emails (password reset, bill reminders, budget alerts, monthly summaries) need `SMTP_USER` and `SMTP_PASSWORD` from `backend/.env` as environment variables too, then a redeploy. Until then the account page says email isn't set up, and reset links only appear in the logs on Vercel.
+- The daily job (bill reminders, budget alerts, summaries and exchange rates) runs at about 8:30 in the morning in India. Each person's days and months follow the time zone of their browser; `TIME_ZONE` is only used for people whose browser hasn't said yet.
 - If you close the page while Buddy is working, the rest of that answer may be lost.
 - Everyone shares your Gemini key and its free limit. A bill or message counts towards it no matter who sends it.
 - Vercel's free plan is for personal, non-commercial sites.

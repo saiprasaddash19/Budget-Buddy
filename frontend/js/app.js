@@ -32,7 +32,7 @@ function toast(m, ms, act){
 /* ---------- auth ---------- */
 const MODES = {
   in: { go: 'Sign in', rows: ['email', 'pass'], alt: 'Forgot your password?', to: 'forgot' },
-  up: { go: 'Create account', rows: ['name', 'email', 'pass'] },
+  up: { go: 'Create account', rows: ['name', 'cur', 'email', 'pass'] },
   forgot: { go: 'Send reset link', rows: ['email'], alt: 'Back to sign in', to: 'in' },
   reset: { go: 'Save new password', rows: ['pass'], alt: 'Back to sign in', to: 'in' }
 };
@@ -42,7 +42,7 @@ function setMode(m){
   document.querySelector('.tabs').hidden = m === 'forgot' || m === 'reset';
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === m));
   // Hidden fields are disabled too, so the browser doesn't insist on filling them in.
-  ['name', 'email', 'pass'].forEach(k => { const row = $('#' + k + 'Row'), off = !MODES[m].rows.includes(k); row.hidden = off; row.querySelector('input').disabled = off });
+  ['name', 'cur', 'email', 'pass'].forEach(k => { const row = $('#' + k + 'Row'), off = !MODES[m].rows.includes(k); row.hidden = off; row.querySelector('input,select').disabled = off });
   $('#passText').textContent = m === 'reset' ? 'New password (6+ characters)' : 'Password (6+ characters)';
   $('#aPass').autocomplete = m === 'in' ? 'current-password' : 'new-password';
   $('#aGo').textContent = MODES[m].go;
@@ -66,7 +66,7 @@ $('#authForm').onsubmit = async e => {
     } else if (mode === 'reset') {
       await api('/api/reset', 'POST', { token: resetToken, password });
       resetToken = ''; $('#aPass').value = ''; setMode('in'); say('Password changed. Sign in with the new one.', true);
-    } else await start(await api(mode === 'up' ? '/api/signup' : '/api/login', 'POST', mode === 'up' ? { email, password, name: $('#aName').value.trim() } : { email, password }));
+    } else await start(await api(mode === 'up' ? '/api/signup' : '/api/login', 'POST', mode === 'up' ? { email, password, name: $('#aName').value.trim(), currency: $('#aCur').value } : { email, password }));
   } catch(err){ say(err.message) }
   go.disabled = false;
 };
@@ -74,6 +74,9 @@ async function load(){
   await budSave; // so a limit being saved isn't replaced by the old one
   const [list, due, saving, a, limits, month, plan12] = await Promise.all(['receipts', 'bills', 'goals', 'account', 'budget', 'month', 'year'].map(x => api('/api/' + x)));
   items = list.map(fromApi); bills = due; goals = saving; acct = a; bud = limits; plan = month; year = plan12;
+  // The server's clock can be in another time zone, which would start days and months at the wrong hour.
+  const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch(e){ return '' } })();
+  if (zone && a.timezone !== zone) api('/api/account', 'PUT', { timezone: zone }).then(d => { acct.timezone = d.timezone }).catch(() => {});
 }
 async function start(u){
   await load();
@@ -127,12 +130,58 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)');
 let entering;
 function go(v){
   if (v !== view) scrollTo(0, 0);
+  const nav = $('.nav'), from = nav.querySelector('button.on'), to = nav.querySelector('[data-view="' + v + '"]');
+  if (from && to && from !== to && !calm.matches) slide(nav, from, to);
   view = v;
   const c = $('#content'); c.classList.remove('enter'); void c.offsetWidth; c.classList.add('enter'); // only a new page moves, not every redraw
   clearTimeout(entering); entering = setTimeout(() => c.classList.remove('enter'), 900);
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === v));
-  draw();
+  draw(); roll($('#content'));
   if (v === 'acc' || v === 'year') refresh(); // shows who has joined, and what was spent since
+}
+/* ---------- small motions: none of them run when the device asks for less motion ---------- */
+// The highlighted tab slides to the new one.
+function slide(nav, from, to){
+  const n = nav.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), pill = document.createElement('i');
+  if (!a.width || !b.width) return;
+  pill.className = 'navpill'; Object.assign(pill.style, { left: a.left - n.left + 'px', top: a.top - n.top + 'px', width: a.width + 'px', height: a.height + 'px' });
+  nav.append(pill); nav.classList.add('sliding');
+  pill.animate([{ transform: 'none' }, { transform: 'translate(' + (b.left - a.left) + 'px,' + (b.top - a.top) + 'px) scaleX(' + b.width / a.width + ')' }], { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => { pill.remove(); nav.classList.remove('sliding') });
+}
+// Totals roll like a counter until each digit settles, left to right. Works with any way of writing numbers.
+function roll(box){
+  if (calm.matches) return;
+  box.querySelectorAll('.stat .mono').forEach(el => {
+    const end = el.textContent, n = (end.match(/\d/g) || []).length, t0 = performance.now(); if (!n) return;
+    const step = now => {
+      if (!el.isConnected || el.textContent.length !== end.length) return; // drawn again meanwhile
+      const p = Math.min(1, (now - t0) / 700); let k = 0;
+      el.textContent = p >= 1 ? end : end.replace(/\d/g, d => k++ < Math.floor(p * n) ? d : String(Math.random() * 10 | 0));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+// A ripple from where a button was pressed.
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest && e.target.closest('.btn'); if (!b || b.disabled || calm.matches) return;
+  const r = b.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement('span');
+  s.className = 'ripple'; s.setAttribute('aria-hidden', 'true');
+  Object.assign(s.style, { width: d + 'px', height: d + 'px', left: e.clientX - r.left - d / 2 + 'px', top: e.clientY - r.top - d / 2 + 'px' });
+  b.append(s); setTimeout(() => s.remove(), 650);
+});
+// Confetti in the theme's colours, for a goal reached.
+function confetti(x = innerWidth / 2, y = innerHeight / 3){
+  if (calm.matches) return;
+  const s = getComputedStyle(root), cols = ['--glow', '--stamp', '--ok', '--bad', '--blob2'].map(v => s.getPropertyValue(v).trim());
+  for (let n = 0; n < 70; n++) {
+    const p = document.createElement('i'), a = Math.random() * Math.PI * 2, v = 120 + Math.random() * 280;
+    p.className = 'confetti'; p.style.cssText = 'left:' + x + 'px;top:' + y + 'px;background:' + cols[n % cols.length];
+    document.body.append(p);
+    p.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: 'translate(' + Math.cos(a) * v + 'px,' + (Math.sin(a) * v + 300) + 'px) rotate(' + Math.random() * 900 + 'deg)', opacity: 0 }],
+      { duration: 1300 + Math.random() * 700, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.finally(() => p.remove());
+  }
 }
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => go(b.dataset.view));
 
@@ -156,10 +205,39 @@ sysDark.onchange = e => { let own; try { own = localStorage.getItem('rs:theme') 
 
 /* ---------- helpers ---------- */
 const BC = () => acct.currency || '₹'; // the user's own currency, which every total is in
-// Safe to put in the page as it is: the currency is typed by people, so markup is taken out.
-const money = (i, v) => v == null || v === '' ? '—' : (i.cur || BC()).replace(/[<>&"']/g, '') + Number(v).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+// Currencies known by name (KNOWN in rates.py has the same). loc: how digits are grouped, lakhs for rupees.
+// dec: decimals. k: roughly what a price of one US dollar is in shops there, for ideas and examples.
+const CURS = {
+  '₹': { code: 'INR', name: 'Indian rupee', loc: 'en-IN' },
+  '$': { code: 'USD', name: 'US dollar', k: 1 },
+  '€': { code: 'EUR', name: 'Euro', k: .95 },
+  '£': { code: 'GBP', name: 'British pound', k: .8 },
+  '¥': { code: 'JPY', name: 'Japanese yen', k: 150, dec: 0 },
+  'A$': { code: 'AUD', name: 'Australian dollar', k: 1.5 },
+  'C$': { code: 'CAD', name: 'Canadian dollar', k: 1.4 },
+  'S$': { code: 'SGD', name: 'Singapore dollar', k: 1.35 }
+};
+// An amount as people write it in that currency: ₹1,23,456.00, $1,234.50, ¥1,500. money() in money.py does the same.
+// Safe to put in the page as it is: a currency can be typed by people, so markup is taken out.
+function fmt(cur, v, dec){ const c = CURS[cur] || {}, d = dec ?? c.dec ?? 2; return String(cur).replace(/[<>&"']/g, '') + Number(v).toLocaleString(c.loc, { minimumFractionDigits: d, maximumFractionDigits: d }) }
+const money = (i, v) => v == null || v === '' ? '—' : fmt(i.cur || BC(), v);
 // Estimates are shown without decimals, so they don't look more exact than they are.
-const about = v => BC().replace(/[<>&"']/g, '') + Math.round(v).toLocaleString();
+const about = v => fmt(BC(), Math.round(v), 0);
+// A rough price in the user's currency, from what it costs in shops in India and in the US (prices, not exchange rates).
+// Other currencies go through the user's exchange rates. Null when there is no way to tell.
+function local(inr, usd, cur = BC()){
+  const c = CURS[cur], r = (acct && acct.rates) || {};
+  const v = cur === '₹' ? inr : c && c.k ? usd * c.k : r['$'] ? usd * r['$'] : r['₹'] ? inr * r['₹'] : null;
+  if (!v) return null;
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(v)) - 1); return Math.round(v / step) * step; // two digits: 1,234 is 1,200
+}
+// The currency a visitor most likely uses, from the browser's language. Rupees when it can't tell.
+function guessCur(){
+  const [lang, region = ''] = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase().split('-');
+  const by = { in: '₹', us: '$', gb: '£', uk: '£', jp: '¥', au: 'A$', ca: 'C$', sg: 'S$', ie: '€', de: '€', fr: '€', es: '€', it: '€', nl: '€', be: '€', at: '€', pt: '€', fi: '€', gr: '€', lu: '€', sk: '€', si: '€', ee: '€', lv: '€', lt: '€', hr: '€', mt: '€', cy: '€' };
+  if (region) return by[region] || '₹';
+  return { ja: '¥', de: '€', fr: '€', it: '€', nl: '€', fi: '€', el: '€' }[lang] || '₹';
+}
 // What one unit of a currency is worth in the user's own, or 0 when no rate is set.
 const rateOf = cur => !cur || cur === BC() ? 1 : (acct.rates || {})[cur] || 0;
 // The user's own share: the total without what others owe for it, paid back or not.
@@ -204,10 +282,16 @@ function readPdf(file){
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ blob, url: r.result }); r.onerror = rej; r.readAsDataURL(blob) });
 }
 // Sends the photo or PDF to the backend; returns {date, vendor, total, tax, currency, category, payment, confidence}
-async function extract(blob){
+async function extract(blob, tries = 2){
   const fd = new FormData();
   fd.append('file', blob, blob.type === 'application/pdf' ? 'bill.pdf' : 'receipt.jpg');
   const r = await fetch(API_BASE + '/api/extract', { method: 'POST', body: fd });
+  const wait = +r.headers.get('Retry-After'); // sent by the rate limit (middleware.py) when many bills come at once
+  if (r.status === 429 && tries > 0 && wait > 0 && wait <= 90) {
+    toast('Many bills at once, so going on in ' + wait + ' seconds…', wait * 1000);
+    await new Promise(res => setTimeout(res, wait * 1000));
+    return extract(blob, tries - 1);
+  }
   if (!r.ok) throw new Error(await problem(r));
   return r.json();
 }
@@ -771,18 +855,44 @@ function openForm(label, html, save){
   };
   return close;
 }
+// The month so far in a few lines, as the monthly email has it.
+async function showSummary(){
+  let d; try { d = await api('/api/summary') } catch(e){ if (user) toast(e.message); return }
+  openForm(d.subject, '<ul class="out sum">' + d.lines.map(l => '<li class="good">' + esc(l) + '</li>').join('') + '</ul><div class="row" style="margin:16px 0 0">' + (acct.mail_ready ? '<button class="btn">Email it to me</button>' : '') + '<button type="button" class="btn ghost" data-x>Close</button></div>',
+    async () => 'Sent to ' + (await api('/api/summary/email', 'POST')).sent_to + '.');
+}
+async function sendSummary(b){
+  b.disabled = true;
+  try { toast('Sent to ' + (await api('/api/summary/email', 'POST')).sent_to + '.') } catch(e){ if (user) toast(e.message) }
+  b.disabled = false;
+}
+
 /* ---------- account: settings, reminders, the shared household and installing ---------- */
 let invite = null, installer = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (user && view === 'acc') draw() });
 addEventListener('appinstalled', () => { installer = null });
 function drawAcc(){
   const c = $('#content'), me = acct.members.find(m => m.id === acct.id) || {}, shared = sharing();
-  const foreign = [...new Set([...items.map(i => i.cur), ...Object.keys(acct.rates || {})])].filter(x => x && x !== BC()).sort();
+  const rates = acct.rates || {}, foreign = [...new Set([...Object.keys(CURS), ...items.map(i => i.cur), ...Object.keys(rates)])].filter(x => x && x !== BC()), withRate = foreign.filter(x => rates[x] > 0);
   c.innerHTML = '<h2>' + esc(acct.name) + '</h2><p class="fine">Signed in as ' + esc(acct.email) + '</p>' +
     '<form class="row" id="nForm" style="margin-top:14px"><input id="nIn" class="short" required maxlength="100" autocomplete="name" aria-label="Your name" value="' + esc(acct.name) + '"><button class="btn ghost sm">Change name</button></form>' +
-    '<div class="sect"><h2>Currency</h2><p class="fine">Totals, budgets, bills and goals are in your own currency. Receipts in another one are added using the rate you set here.</p><form class="row" id="uForm" style="margin-top:10px"><input id="uIn" class="rate" required maxlength="8" list="uList" aria-label="Your currency" value="' + esc(BC()) + '"><datalist id="uList"><option value="₹"><option value="$"><option value="€"><option value="£"><option value="¥"></datalist><button class="btn ghost sm">Change currency</button></form>' +
-    foreign.map(x => '<label class="row hist"><span>1 ' + esc(x) + ' =</span><input class="rate" data-rate="' + esc(x) + '" type="number" min="0" step="any" placeholder="Not set" value="' + ((acct.rates || {})[x] || '') + '"><span>' + esc(BC()) + '</span></label>').join('') + '</div>' +
-    '<div class="sect"><h2>Email reminders</h2><label class="check"><input type="checkbox" id="mOn"' + (acct.email_reminders ? ' checked' : '') + '>Email me about monthly bills</label><p class="fine" style="margin-top:6px">One email 3 days before a bill is due, and one if it becomes overdue. They are sent while the server is running.' + (acct.mail_ready ? '' : ' <b>Email isn’t set up on this server yet, so nothing will be sent.</b> Add the SMTP settings to backend/.env.') + '</p></div>' +
+    '<div class="sect"><h2>Currency</h2><p class="fine">Totals, budgets, bills and goals are in your own currency, and so are the ideas and examples on the site. Bills in another currency are added up at the rates below.</p>' +
+    '<div class="ideas curs" role="group" aria-label="Your currency" style="margin-top:12px">' + Object.entries(CURS).map(([x, k]) => '<button type="button" class="btn ghost sm" data-cur="' + esc(x) + '" aria-pressed="' + (x === BC()) + '"><b>' + esc(x) + '</b> ' + k.name + '</button>').join('') +
+      '<button type="button" class="btn ghost sm" data-cur="" aria-pressed="' + !CURS[BC()] + '">' + (CURS[BC()] ? 'Another one' : '<b>' + esc(BC()) + '</b> Your own') + '</button></div>' +
+    '<form class="row" id="uForm" style="margin-top:10px" hidden><input id="uIn" class="rate" required maxlength="8" aria-label="Symbol of your currency" placeholder="Fr" value="' + (CURS[BC()] ? '' : esc(BC())) + '"><button class="btn ghost sm">Use this symbol</button></form>' +
+    '<h3 class="gkind" style="margin-top:22px">Exchange rates</h3>' + foreign.map(x => '<label class="row hist"><span>1 ' + esc(x) + (CURS[x] ? ' <span class="fine">' + CURS[x].code + '</span>' : '') + ' =</span><input class="rate" data-rate="' + esc(x) + '" type="number" min="0" step="any" placeholder="Not set" value="' + (rates[x] || '') + '"><span>' + esc(BC()) + '</span></label>').join('') +
+    (CURS[BC()] ? '<div class="row" style="margin-top:12px"><button type="button" class="btn sm" id="rNow">Get today’s rates</button><label class="check"><input type="checkbox" id="rAuto"' + (acct.auto_rates ? ' checked' : '') + '>Update them every day</label></div><p class="fine" style="margin-top:6px">' + (acct.rates_on ? 'Last updated on ' + acct.rates_on + ', from' : 'Rates come from') + ' the European Central Bank. Only currency codes are sent to it.</p>'
+      : '<p class="fine" style="margin-top:6px">Type the rates in. Today’s rates can be fetched when your own currency is one of those above.</p>') +
+    (withRate.length ? '<div class="conv"><b>Quick convert</b><input id="cvA" type="number" min="0" step="any" value="100" aria-label="Amount to convert"><select id="cvC" aria-label="From">' + withRate.map(x => '<option>' + esc(x) + '</option>').join('') + '</select><span class="mono" id="cvR" role="status"></span></div>' : '') + '</div>' +
+    '<div class="sect"><h2>Emails</h2>' +
+      '<label class="check"><input type="checkbox" id="mOn"' + (acct.email_reminders ? ' checked' : '') + '>Remind me about monthly bills</label><p class="fine mailtip">3 days before a bill is due, and again if it becomes overdue.</p>' +
+      '<label class="check"><input type="checkbox" id="mBud"' + (acct.email_budgets ? ' checked' : '') + '>Tell me when a budget reaches 80% or 100%</label><p class="fine mailtip">Once for each, every month, without the page having to be open.</p>' +
+      '<label class="check"><input type="checkbox" id="mSum"' + (acct.email_summary ? ' checked' : '') + '>Send me a summary at the start of each month</label><p class="fine mailtip">What went out and came in, where it went, budgets and goals, in ' + esc(BC()) + '.</p>' +
+      '<p class="fine">They go to ' + esc(acct.email) + ' and are checked for every morning.</p>' +
+      '<div class="row" style="margin-top:12px"><button type="button" class="btn ghost sm" id="sSee">See this month’s summary</button>' + (acct.mail_ready ? '<button type="button" class="btn sm" id="sSend">Email it to me now</button>' : '') + '</div>' +
+      (acct.mail_ready ? '' : '<div class="note" style="margin-top:12px"><b>Email isn’t set up on this ' + (acct.mail_help === 'vercel' ? 'site' : 'server') + ' yet</b>, so nothing is sent. ' + (acct.mail_help === 'vercel'
+        ? 'To turn it on, the site’s owner adds SMTP_USER (a Gmail address) and SMTP_PASSWORD (an app password for that address) under Settings, Environment Variables of the Vercel project, and redeploys.'
+        : 'To turn it on, run python -m scripts.setup_mail in the backend folder and restart the server.') + '</div>') + '</div>' +
     '<div class="sect"><h2>Shared household</h2>' +
     (shared ? '<p class="fine" style="margin-bottom:12px">Everyone here can see, edit and delete each other’s receipts and bills. Budgets are personal, but count everyone’s spending.</p><div class="stack">' + acct.members.map(m => '<div class="bill"><div><b>' + esc(m.name) + (m.id === acct.id ? ' (you)' : '') + '</b><span class="fine">' + esc(m.email) + '</span></div><span class="tag ok">' + (m.owner ? 'Owner' : 'Member') + '</span><div class="acts">' + (me.owner && !m.owner ? '<button class="btn danger sm" data-rm="' + m.id + '">Remove</button>' : '') + '</div></div>').join('') + '</div>'
       : '<p class="fine">Keep one set of receipts and bills with your family. Everyone who joins can see, edit and delete each other’s, including those added before.</p>') +
@@ -795,20 +905,32 @@ function drawAcc(){
     '<div class="sect"><h2>Delete account</h2><p class="fine">Removes your account with all its receipts, photos, bills, budgets and goals. This cannot be undone.' + (me.owner && shared ? ' It also ends the household for everyone.' : '') + '</p><button class="btn danger sm" id="xAcc" style="margin-top:10px">Delete my account</button></div>';
   // Each action answers with the new account state; sharing changes which receipts are visible.
   const act = async (path, method, body, done) => {
-    try { const d = await api(path, method, body); if (path.startsWith('/api/household')) await load(); else acct = d; if (user) { draw(); toast(done) } }
+    // Sharing changes which receipts are visible; a currency or rates change every total.
+    try { const d = await api(path, method, body); if (path.startsWith('/api/household') || path === '/api/account/rates' || (body && ['currency', 'rates', 'auto_rates'].some(k => k in body))) await load(); else acct = d; if (user) { draw(); toast(done) } }
     catch(e){ if (user) { draw(); toast(e.message) } }
   };
-  $('#mOn').onchange = e => act('/api/account', 'PUT', { email_reminders: e.target.checked }, e.target.checked ? 'Email reminders are on.' : 'Email reminders are off.');
+  const flag = (id, key, on, off) => $(id).onchange = e => act('/api/account', 'PUT', { [key]: e.target.checked }, e.target.checked ? on : off);
+  flag('#mOn', 'email_reminders', 'Bill reminders are on.', 'Bill reminders are off.');
+  flag('#mBud', 'email_budgets', 'Budget emails are on.', 'Budget emails are off.');
+  flag('#mSum', 'email_summary', 'Monthly summaries are on.', 'Monthly summaries are off.');
+  $('#sSee').onclick = showSummary;
+  if ($('#sSend')) $('#sSend').onclick = e => sendSummary(e.target);
   $('#nForm').onsubmit = async e => { e.preventDefault(); await act('/api/account', 'PUT', { name: $('#nIn').value }, 'Name changed.'); $('#who').textContent = acct.name };
-  $('#uForm').onsubmit = e => {
-    e.preventDefault(); const cur = $('#uIn').value.trim(); if (cur === BC()) return;
-    if (!confirm('Change your currency to ' + cur + '? Exchange rates are cleared. The amounts of your budgets, bills and goals stay the same and are not converted.')) { $('#uIn').value = BC(); return }
-    act('/api/account', 'PUT', { currency: cur, rates: {} }, 'Currency changed.');
+  const setCur = cur => {
+    if (!cur || cur === BC()) return;
+    if (!confirm('Change your currency to ' + cur + '? Exchange rates are cleared' + (acct.auto_rates ? ' and fetched again' : '') + '. The amounts of your budgets, bills and goals stay the same and are not converted.')) return;
+    act('/api/account', 'PUT', { currency: cur, rates: {} }, 'Your currency is now ' + cur + '.');
   };
+  c.querySelectorAll('[data-cur]').forEach(b => b.onclick = () => { if (b.dataset.cur) setCur(b.dataset.cur); else { $('#uForm').hidden = false; $('#uIn').focus() } });
+  $('#uForm').onsubmit = e => { e.preventDefault(); setCur($('#uIn').value.trim()) };
   c.querySelectorAll('[data-rate]').forEach(el => el.onchange = () => {
-    const rates = { ...acct.rates }; if (+el.value > 0) rates[el.dataset.rate] = +el.value; else delete rates[el.dataset.rate];
-    act('/api/account', 'PUT', { rates }, 'Exchange rate saved.');
+    const next = { ...rates }; if (+el.value > 0) next[el.dataset.rate] = +el.value; else delete next[el.dataset.rate];
+    act('/api/account', 'PUT', { rates: next }, 'Exchange rate saved.');
   });
+  if ($('#rNow')) $('#rNow').onclick = e => { e.target.disabled = true; act('/api/account/rates', 'POST', null, 'Today’s rates are in.') };
+  if ($('#rAuto')) $('#rAuto').onchange = e => act('/api/account', 'PUT', { auto_rates: e.target.checked }, e.target.checked ? 'The rates are now updated every day.' : 'The rates now stay as they are.');
+  const convert = () => { $('#cvR').textContent = '= ' + fmt(BC(), (+$('#cvA').value || 0) * rates[$('#cvC').value]) };
+  if ($('#cvA')) { $('#cvA').oninput = $('#cvC').onchange = convert; convert() }
   if ($('#pwa')) $('#pwa').onclick = async () => { const p = installer; installer = null; await p.prompt(); draw() };
   $('#wForm').onsubmit = async e => {
     e.preventDefault(); const f = e.target;
@@ -937,6 +1059,21 @@ if ('IntersectionObserver' in window) {
   const seen = new IntersectionObserver(l => l.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target) } }), { rootMargin: '0px 0px -6% 0px' });
   document.querySelectorAll('.rv').forEach(el => seen.observe(el));
 } else document.querySelectorAll('.rv').forEach(el => el.classList.add('in'));
+
+/* ---------- the visitor's currency: the landing page's example and the sign-up form ---------- */
+const LAND = { '₹': [800000, 60000], '$': [30000, 5000], '€': [25000, 3500], '£': [22000, 3000], '¥': [3000000, 350000], 'A$': [40000, 6500], 'C$': [38000, 5500], 'S$': [150000, 6000] }; // a car and a salary
+let landCur = guessCur();
+$('#aCur').innerHTML = Object.entries(CURS).map(([x, k]) => '<option value="' + x + '">' + x + ' ' + k.name + '</option>').join('');
+function drawLanding(){
+  const [car, pay] = LAND[landCur], down = car * .2, each = pay * .25, f = v => fmt(landCur, v, 0);
+  $('#lBuyH').textContent = 'A ' + f(car) + ' car on a ' + f(pay) + ' salary';
+  $('#lBuyP').textContent = 'Save a 20% down payment of ' + f(down) + ' by putting aside ' + f(each) + ' a month, and you can book it in ' + Math.ceil(down / each) + ' months.';
+  $('#lCur').innerHTML = Object.keys(LAND).map(x => '<button type="button" class="btn ghost sm" data-lc="' + x + '" aria-pressed="' + (x === landCur) + '" aria-label="Show in ' + CURS[x].name + 's">' + x + '</button>').join('');
+  $('#lCur').querySelectorAll('[data-lc]').forEach(b => b.onclick = () => { landCur = b.dataset.lc; drawLanding(); $('#lCur [aria-pressed=true]').focus() });
+  $('#aCur').value = landCur;
+}
+$('#aCur').onchange = e => { landCur = e.target.value; drawLanding() };
+drawLanding();
 
 /* ---------- background: colour that leans towards the pointer, coins and blank receipts floating up ---------- */
 (() => {

@@ -11,9 +11,7 @@
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <meta name="theme-color" content="#07232b">
-<script>/* set before the first paint, so the page never flashes the wrong theme */
-document.documentElement.dataset.theme = (() => { try { return localStorage.getItem('rs:theme') } catch (e) {} })() || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
-</script>
+<script src="js/theme.js"></script>
 </head>
 <body>
 <div class="bg" id="bg" aria-hidden="true"><i></i><i></i><i></i><i></i><canvas id="sky"></canvas></div>
@@ -43,6 +41,7 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
     <div class="tabs" role="tablist"><button type="button" data-tab="in" class="on">Sign in</button><button type="button" data-tab="up">Create account</button></div>
     <form id="authForm" autocomplete="on">
       <label class="f" id="nameRow" hidden><span>Your name</span><input id="aName" autocomplete="name"></label>
+      <label class="f" id="curRow" hidden><span>Your currency</span><select id="aCur"></select></label>
       <label class="f" id="emailRow"><span>Email</span><input id="aEmail" type="email" required autocomplete="email"></label>
       <label class="f" id="passRow"><span id="passText">Password (6+ characters)</span><input id="aPass" type="password" required minlength="6" autocomplete="current-password"></label>
       <button class="btn wide" id="aGo">Sign in</button>
@@ -66,9 +65,10 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
       <article class="feat rv"><span class="fi" aria-hidden="true">🚗</span><h3>Can I buy it?</h3><p>Enter a price and your salary to see when you can afford it, and how big a down payment you can save.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">📊</span><h3>Budgets that remember</h3><p>Limits per category and payment method, with alerts at 80% and 100%. Go over, and next month’s budget is lowered to make up for it.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🔔</span><h3>Bills and reminders</h3><p>Rent, power, phone: see what is due, get an email before it is, and mark it paid with its receipt.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">✉️</span><h3>Emails that keep you on track</h3><p>An alert when a budget reaches 80% or 100%, and a summary of your month on the first day of the next.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🤝</span><h3>Split bills</h3><p>Note who owes you for a shared dinner. Only your share counts towards your budget.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🏠</span><h3>Share with your household</h3><p>Invite your family to see the same receipts and bills, while budgets and goals stay your own.</p></article>
-      <article class="feat rv"><span class="fi" aria-hidden="true">💱</span><h3>Any currency</h3><p>Bills from a trip abroad are added up in your own currency, at the exchange rates you set.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">💱</span><h3>Rupees, dollars, euros, yen…</h3><p>Pick your currency, or any other. Bills from abroad are added up in yours at today’s exchange rates, and every idea and example is in it too.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">📲</span><h3>Install it like an app</h3><p>Add it to your phone’s home screen and open it with one tap.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🗂️</span><h3>Your data, to take along</h3><p>Export a spreadsheet of your receipts, or download everything, photos included, in one ZIP file.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🌗</span><h3>Light and dark</h3><p>Follows your device, or switch with one tap at the top of any page.</p></article>
@@ -97,10 +97,11 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
     </div><div class="tear"></div></div>
     <div class="ticket rv"><div class="slip-in">
       <span class="kicker">Can I buy it?</span>
-      <h3>A ₹8,00,000 car on a ₹60,000 salary</h3>
-      <p>Save a 20% down payment of ₹1,60,000 by putting aside ₹15,000 a month, and you can book it in 11 months.</p>
+      <h3 id="lBuyH">A ₹8,00,000 car on a ₹60,000 salary</h3>
+      <p id="lBuyP">Save a 20% down payment of ₹1,60,000 by putting aside ₹15,000 a month, and you can book it in 11 months.</p>
+      <div class="ideas" id="lCur" role="group" aria-label="Show the example in another currency"></div>
       <div class="dots"></div>
-      <p class="fine">An example. Your own answer comes from your income, your bills and your year plan.</p>
+      <p class="fine">An example. Your own answer comes from your income, your bills and your year plan, in your own currency.</p>
     </div><div class="tear"></div></div>
   </section>
 
@@ -111,6 +112,7 @@ document.documentElement.dataset.theme = (() => { try { return localStorage.getI
       <details class="rv"><summary>What is sent to Google Gemini?</summary><p>Photos and PDFs you scan, so they can be read, and what you ask Buddy. Nothing else.</p></details>
       <details class="rv"><summary>Do I have to take the quiz?</summary><p>No. Skip it, and take it later from the Year page. Your plan still works, it just starts from an average.</p></details>
       <details class="rv"><summary>What happens if I go over a budget?</summary><p>Next month’s budget for it is lowered by the difference, at most 30%, so the year still adds up. You can turn this off on the Budgets page.</p></details>
+      <details class="rv"><summary>Which currencies can I use?</summary><p>Any. Rupees, US dollars, euros, pounds, yen and Australian, Canadian and Singapore dollars are built in, with today’s rates from the European Central Bank. For any other, type its symbol and your own rates.</p></details>
       <details class="rv"><summary>Can I take my data with me?</summary><p>Yes. Export your receipts as a spreadsheet, or download a ZIP file with everything, photos included, from your account.</p></details>
       <details class="rv"><summary>Does it work on my phone?</summary><p>Yes. Open it in your phone’s browser, scan bills with the camera, and add it to your home screen.</p></details>
     </div>

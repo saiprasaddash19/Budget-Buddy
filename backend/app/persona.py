@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import CategoryBudget, Goal, GoalEntry, Income, LearnedModel, Receipt, User, YearPlan, utcnow
-from .money import Totals, share
+from .money import Totals, money, share
 from .month import HISTORY, _back, _days
 
 KINDS = ["planner", "balancer", "free"]
@@ -207,7 +207,7 @@ def _facts(db: Session, user: User, income: float | None, today: dt.date) -> dic
     facts, rows = {}, _recent(db, user, today)
     if income:
         step = 10 ** max(0, math.floor(math.log10(income * 0.1)))
-        facts["amount"] = f"{user.currency}{max(1, round(income * 0.1 / step)) * step:,.0f}"
+        facts["amount"] = money(user.currency, max(1, round(income * 0.1 / step)) * step, 0)
     by, visits = defaultdict(float), Counter()
     for r, w in rows:
         if r.category in ("Food", "Travel", "Shopping"):

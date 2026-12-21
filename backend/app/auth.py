@@ -4,7 +4,7 @@ limits on password guessing, and password reset by email."""
 import hashlib
 import secrets
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from . import mail
 from .db import Attempt, LoginSession, PasswordReset, User, get_db, utcnow
 from .hosting import ON_VERCEL, client_ip
+from .rates import KNOWN
 
 COOKIE = "rd_session"
 SESSION_DAYS = 7
@@ -52,6 +53,7 @@ class NewPassword(BaseModel):
 
 class Signup(Login):
     name: str = Field("", max_length=100)
+    currency: Literal[tuple(KNOWN)] = "₹"  # chosen on the sign-up form; any other one can be set on the account page
 
 
 def digest(token: str) -> str:
@@ -103,6 +105,7 @@ def signup(body: Signup, db: Db, request: Request, response: Response):
     user = User(
         email=body.email,
         name=body.name.strip() or body.email.split("@")[0][:100],
+        currency=body.currency,
         password_hash=hasher.hash(body.password),
     )
     db.add(user)

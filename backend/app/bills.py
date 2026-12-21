@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, Db
-from .db import Bill, User, shared_ids
+from .db import Bill, User, shared_ids, today_for
 from .receipts import Category, Limit, Month, Payment, ReceiptNew, _own as own_receipt, build_receipt, receipt_out
 
 router = APIRouter(prefix="/api/bills")
@@ -64,7 +64,7 @@ def add_bill(body: BillNew, user: CurrentUser, db: Db):
     b = Bill(user_id=user.id, **body.model_dump(exclude={"receipt_id"}))
     if body.receipt_id:
         r = own_receipt(db, user, body.receipt_id)
-        if r.date and f"{r.date:%Y-%m}" == f"{dt.date.today():%Y-%m}":
+        if r.date and f"{r.date:%Y-%m}" == f"{today_for(user):%Y-%m}":
             b.paid_month, b.receipt = f"{r.date:%Y-%m}", r
     db.add(b)
     db.commit()

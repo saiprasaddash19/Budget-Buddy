@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlalchemy.exc import InterfaceError, OperationalError  # noqa: E402
 
-from . import account, assistant, auth, backup, bills, gemini, goals, hosting, mail, month, receipts, reminders, year  # noqa: E402
+from . import account, assistant, auth, backup, bills, gemini, goals, hosting, mail, middleware, month, receipts, reminders, summary, year  # noqa: E402
 from .auth import WINDOW_MINUTES, CurrentUser, Db, _count, _record  # noqa: E402
 from .db import DatabaseNotConfigured, get_engine  # noqa: E402
 from .extract import ExtractionError, extract_receipt  # noqa: E402
@@ -49,11 +49,13 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Budget Buddy API", lifespan=lifespan)
+app.add_middleware(middleware.Guard)  # request ids, security headers, size and rate limits; see middleware.py
 app.include_router(auth.router)
 app.include_router(account.router)
 app.include_router(receipts.router)
 app.include_router(bills.router)
 app.include_router(goals.router)
+app.include_router(summary.router)
 app.include_router(month.router)
 app.include_router(year.router)
 app.include_router(backup.router)

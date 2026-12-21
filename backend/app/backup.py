@@ -70,7 +70,7 @@ def _pieces(user_id: int):
             ]))
         z.writestr("receipts.csv", "\ufeff" + sheet.getvalue())  # the mark makes Excel read ₹ correctly
         z.writestr("everything else.json", json.dumps({
-            "currency": user.currency, "exchange_rates": json.loads(user.rates) if user.rates else {}, "budgets": {k: v for k, v in _plan(db, user).items() if "limits" in k},
+            "currency": user.currency, "exchange_rates": user.rate_map, "time_zone": user.timezone, "budgets": {k: v for k, v in _plan(db, user).items() if "limits" in k},
             "bills": [bills._out(b) for b in db.scalars(select(Bill).where(Bill.user_id.in_(shared)))],
             "goals": [goals.goal_out(g) for g in db.scalars(select(Goal).where(Goal.user_id == user.id))],
             "income": [month._income_out(i) for i in db.scalars(select(Income).where(Income.user_id == user.id))],

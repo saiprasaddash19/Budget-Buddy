@@ -369,3 +369,25 @@ video{width:100%;border-radius:var(--r2);background:#000;max-height:60vh}
 .gtype .ideas{margin-top:6px}
 .ideas .btn{display:inline-block;text-align:left}
 .ideas .btn .fine{display:inline;font-weight:400;color:inherit;white-space:nowrap}
+
+/* small motions, and choosing a currency */
+.nav{position:relative}
+.nav button{position:relative;z-index:1}
+.navpill{position:absolute;z-index:0;border-radius:var(--pill);background:var(--glow);pointer-events:none;transform-origin:0 50%}
+.nav.sliding button.on{background:transparent;color:inherit}
+.btn{position:relative;overflow:hidden}
+.ripple{position:absolute;border-radius:50%;background:currentColor;opacity:.22;transform:scale(0);animation:ripple .6s ease-out forwards;pointer-events:none}
+@keyframes ripple{to{transform:scale(1);opacity:0}}
+.confetti{position:fixed;z-index:60;width:8px;height:12px;border-radius:2px;pointer-events:none}
+.btn[aria-pressed=true]{background:var(--stamp);border-color:var(--stamp);color:var(--onstamp)}
+.btn[aria-pressed=true]:hover{background:var(--stamp2);border-color:var(--stamp2)}
+.curs .btn b{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.conv{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;padding:12px 14px;border-radius:var(--r2);background:var(--raised)}
+.conv input{width:130px;background:var(--paper)}.conv select{width:auto;background:var(--paper)}
+.mailtip{margin:2px 0 12px 34px}
+.qcur{margin:10px 0 0;gap:10px}.qcur select{width:auto}
+#lCur{margin-top:12px}
+.sum{gap:10px}
+
+/* Rates such as 1 ¥ = 0.0057846 fit whole */
+input.rate{width:150px;flex:none;font-variant-numeric:tabular-nums}

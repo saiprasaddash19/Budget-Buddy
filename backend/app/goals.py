@@ -24,7 +24,7 @@ TYPES = {
     "travel": ["trip", "travel", "vacation", "holiday", "flight", "flights", "tour", "honeymoon", "pilgrimage", "goa", "europe", "abroad", "trek"],
     "home": ["sofa", "recliner", "fridge", "refrigerator", "ac", "air conditioner", "washing machine", "furniture", "bed", "mattress", "kitchen", "renovation",
              "house", "flat", "home", "apartment", "interior", "curtains", "table", "chair", "tv", "television", "inverter"],
-    "buy": ["car", "bike", "scooter", "phone", "iphone", "mobile", "laptop", "computer", "camera", "watch", "console", "playstation", "gadget", "tablet", "ipad", "cycle", "bicycle", "equipment"],
+    "buy": ["car", "bike", "scooter", "phone", "iphone", "mobile", "laptop", "computer", "camera", "watch", "console", "playstation", "gadget", "tablet", "ipad", "cycle", "bicycle", "motorbike", "equipment"],
     "safety": ["emergency", "rainy day", "buffer", "safety", "set aside", "aside", "fund", "savings", "retirement", "pension"],
     "other": [],
 }

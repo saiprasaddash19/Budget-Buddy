@@ -19,7 +19,7 @@ UNSURE = ["date", "vendor", "total", "tax", "payment"]  # fields that can be mar
 MAX_AMOUNT = 9_999_999_999.99  # fits the DECIMAL(12,2) columns
 MAX_ITEMS = 200
 # Other ways bills write a currency, so that Rs. 50 and ₹50 are added together.
-CURRENCIES = {"INR": "₹", "RS": "₹", "USD": "$", "US$": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
+CURRENCIES = {"INR": "₹", "RS": "₹", "USD": "$", "US$": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "AUD": "A$", "AU$": "A$", "CAD": "C$", "CA$": "C$", "SGD": "S$"}  # same symbols as KNOWN in rates.py
 
 # How to read a bill. Also part of the chatbot's instructions.
 READING = """- Copy what is printed. Never guess: leave out (null) anything you can't read, and name every field that was blurry, cut off, covered or ambiguous in "unsure".

@@ -1,30 +1,31 @@
 /* ---------- goals and dreams: anything worth saving for, from a recliner sofa to a business of your own ---------- */
-// Sorts of goal, in the order the page shows them. ideas: [name, rough price in rupees]; prices show only for rupees.
+// Sorts of goal, in the order the page shows them. ideas: [name, rough price in India in rupees, in the US in dollars,
+// and a name for outside India where it differs]. local() in app.js turns the prices into the user's currency.
 const GOAL_TYPES = {
   business: { icon: '🚀', name: 'Your own business', line: 'A café, a shop, a studio or freelancing: in any field.',
     tip: 'Save the setup cost and also 6 months of running costs, so a slow start doesn’t end it. Keep business money in its own account.',
-    ideas: [['Home bakery business', 150000], ['My own café', 800000], ['Online clothing store', 200000], ['Freelance setup', 80000], ['Food stall', 100000], ['Start a tuition business', 60000]] },
+    ideas: [['Home bakery business', 150000, 8000], ['My own café', 800000, 60000], ['Online clothing store', 200000, 10000], ['Freelance setup', 80000, 3000], ['Food stall', 100000, 15000], ['Start a tuition business', 60000, 3000]] },
   home: { icon: '🛋️', name: 'For the home', line: 'A recliner sofa, a new fridge, a kitchen makeover.',
     tip: 'Furniture and appliances are often 20–40% cheaper in festival and year-end sales. Plan to have the money by then.',
-    ideas: [['Recliner sofa', 45000], ['Air conditioner', 40000], ['Washing machine', 30000], ['New fridge', 35000], ['New mattress', 20000], ['Kitchen makeover', 150000]] },
+    ideas: [['Recliner sofa', 45000, 1200], ['Air conditioner', 40000, 800], ['Washing machine', 30000, 800], ['New fridge', 35000, 1500], ['New mattress', 20000, 900], ['Kitchen makeover', 150000, 15000]] },
   travel: { icon: '✈️', name: 'Travel', line: 'A trip abroad, a family vacation, a weekend away.',
     tip: 'Book flights 6 to 8 weeks ahead, and count food, local travel and shopping, not only tickets and the hotel.',
-    ideas: [['Goa trip', 40000], ['Trip abroad', 150000], ['Family vacation', 80000], ['Weekend trip', 15000], ['Himalayan trek', 25000]] },
+    ideas: [['Goa trip', 40000, 1500, 'Beach holiday'], ['Trip abroad', 150000, 4000], ['Family vacation', 80000, 5000], ['Weekend trip', 15000, 600], ['Himalayan trek', 25000, 2500, 'Mountain trek']] },
   safety: { icon: '🛟', name: 'Money set aside', line: 'An emergency fund, so a surprise never turns into a loan.',
     tip: 'Aim for 3 to 6 months of spending, in an account you can reach within a day but don’t use for shopping.',
-    ideas: [['Rainy day money', 50000], ['Money set aside for surprises', 25000]] },
+    ideas: [['Rainy day money', 50000, 2000], ['Money set aside for surprises', 25000, 1000]] },
   buy: { icon: '🛍️', name: 'Something to buy', line: 'A car, a bike, a phone, a laptop.',
     tip: 'See how much you can pay without a loan: a bigger down payment means far less interest. “Can I buy it?” on the Year page works it out.',
-    ideas: [['Car', 800000], ['Bike', 120000], ['New phone', 60000], ['Laptop', 70000], ['Camera', 60000], ['Watch', 15000]] },
+    ideas: [['Car', 800000, 30000], ['Bike', 120000, 8000, 'Motorbike'], ['New phone', 60000, 1000], ['Laptop', 70000, 1200], ['Camera', 60000, 1000], ['Watch', 15000, 300]] },
   learning: { icon: '📚', name: 'Learning', line: 'A course, a degree, a certification.',
     tip: 'Look for scholarships, instalments and help from your employer before saving the whole amount.',
-    ideas: [['Online course', 20000], ['Certification exam', 30000], ['Language classes', 15000], ['MBA fees', 1500000]] },
+    ideas: [['Online course', 20000, 500], ['Certification exam', 30000, 600], ['Language classes', 15000, 800], ['MBA fees', 1500000, 80000]] },
   family: { icon: '💍', name: 'Family and events', line: 'A wedding, festival gifts, something for your parents.',
     tip: 'Events come on a fixed date: split the amount over the months until then, and start early.',
-    ideas: [['Wedding', 500000], ['Festival gifts', 20000], ['Gold jewellery', 100000], ['Parents’ anniversary trip', 60000]] },
+    ideas: [['Wedding', 500000, 30000], ['Festival gifts', 20000, 800, 'Holiday gifts'], ['Gold jewellery', 100000, 3000], ['Parents’ anniversary trip', 60000, 3000]] },
   health: { icon: '💪', name: 'Health', line: 'A gym membership, dental work, a check-up.',
     tip: 'A yearly gym or check-up plan is usually cheaper than paying each month, so save for the whole year at once.',
-    ideas: [['Gym membership', 15000], ['Dental treatment', 25000], ['Full health check-up', 8000], ['New glasses', 10000]] },
+    ideas: [['Gym membership', 15000, 600], ['Dental treatment', 25000, 1500], ['Full health check-up', 8000, 400], ['New glasses', 10000, 300]] },
   other: { icon: '🎯', name: 'Something else', line: 'Any other dream.', tip: 'Give it a date: a goal with a date tells you how much to put aside each month.', ideas: [] }
 };
 // Words that give a goal's sort away, checked in this order. Keep it the same as TYPES in backend/app/goals.py.
@@ -35,7 +36,7 @@ const GOAL_WORDS = [
   ['family', ['wedding', 'marriage', 'gift', 'gifts', 'birthday', 'baby', 'festival', 'diwali', 'anniversary', 'jewellery', 'jewelry', 'gold', 'parents']],
   ['travel', ['trip', 'travel', 'vacation', 'holiday', 'flight', 'flights', 'tour', 'honeymoon', 'pilgrimage', 'goa', 'europe', 'abroad', 'trek']],
   ['home', ['sofa', 'recliner', 'fridge', 'refrigerator', 'ac', 'air conditioner', 'washing machine', 'furniture', 'bed', 'mattress', 'kitchen', 'renovation', 'house', 'flat', 'home', 'apartment', 'interior', 'curtains', 'table', 'chair', 'tv', 'television', 'inverter']],
-  ['buy', ['car', 'bike', 'scooter', 'phone', 'iphone', 'mobile', 'laptop', 'computer', 'camera', 'watch', 'console', 'playstation', 'gadget', 'tablet', 'ipad', 'cycle', 'bicycle', 'equipment']],
+  ['buy', ['car', 'bike', 'scooter', 'phone', 'iphone', 'mobile', 'laptop', 'computer', 'camera', 'watch', 'console', 'playstation', 'gadget', 'tablet', 'ipad', 'cycle', 'bicycle', 'motorbike', 'equipment']],
   ['safety', ['emergency', 'rainy day', 'buffer', 'safety', 'set aside', 'aside', 'fund', 'savings', 'retirement', 'pension']]
 ];
 function guessKind(name){
@@ -45,23 +46,32 @@ function guessKind(name){
 }
 const goalType = g => GOAL_TYPES[g.kind] || GOAL_TYPES[guessKind(g.name)];
 const payIn = () => (plan && plan.income) || (year && year.income) || 0;
-const priced = inr => BC() === '₹' ? inr : null; // rough prices are in rupees, so other currencies start empty
+// Rough prices of the ideas in year.js (LIVES) that aren't above: [in India, in the US].
+const PRICES = { 'home down payment': [1000000, 40000], 'work equipment': [50000, 2000], 'phone': [30000, 700], 'trip with friends': [20000, 1200], 'course fees': [50000, 3000],
+  'bicycle': [15000, 600], 'fridge': [35000, 1500], 'school fees': [60000, 10000], 'jewellery': [100000, 3000], 'family trip': [80000, 5000], 'health fund': [50000, 3000],
+  'pilgrimage': [30000, 2500], 'home repairs': [50000, 5000], 'gift for the family': [10000, 300] };
+const ideaName = i => BC() === '₹' || !i[3] ? i[0] : i[3];
+// What an idea roughly costs in the user's currency, or null.
+function priceOf(name){
+  const n = String(name).trim().toLowerCase(); if (n === 'emergency fund') return emergency();
+  const i = Object.values(GOAL_TYPES).flatMap(t => t.ideas).find(i => i[0].toLowerCase() === n || (i[3] || '').toLowerCase() === n), p = i ? [i[1], i[2]] : PRICES[n];
+  return p ? local(...p) : null;
+}
 // Months from now until a date, at least one.
 const monthsTo = due => { const d = new Date(due + 'T00:00'), n = new Date(); return Math.max(1, (d.getFullYear() - n.getFullYear()) * 12 + d.getMonth() - n.getMonth()) };
 // Three months of spending: from the year plan, the income, or a round figure.
 function emergency(){
   const m = year && year.answers && year.months;
-  const v = m ? m.reduce((a, x) => a + x.budget, 0) / m.length * 3 : payIn() ? payIn() * 3 : priced(100000);
+  const v = m ? m.reduce((a, x) => a + x.budget, 0) / m.length * 3 : payIn() ? payIn() * 3 : local(100000, 5000);
   return v && Math.round(v / 1000) * 1000;
 }
 // Ideas for this person: from their kind of life, plus a safety net until they have one.
 function ideasForYou(){
-  const have = new Set(goals.map(g => g.name.toLowerCase())), all = Object.values(GOAL_TYPES).flatMap(t => t.ideas);
-  const list = life().buy.map(n => [n, (all.find(i => i[0].toLowerCase() === n.toLowerCase()) || [])[1] || null]);
-  if (!goals.some(g => goalType(g) === GOAL_TYPES.safety)) list.unshift(['Emergency fund', null]);
-  return list.filter(([n]) => !have.has(n.toLowerCase())).slice(0, 6);
+  const have = new Set(goals.map(g => g.name.toLowerCase())), list = [...life().buy];
+  if (!goals.some(g => goalType(g) === GOAL_TYPES.safety)) list.unshift('Emergency fund');
+  return list.filter(n => !have.has(n.toLowerCase())).slice(0, 6);
 }
-const ideaChip = ([name, inr], kind) => '<button type="button" class="btn ghost sm" data-idea="' + esc(name) + '" data-price="' + (name === 'Emergency fund' ? emergency() || '' : priced(inr) || '') + '"' + (kind ? ' data-kind="' + kind + '"' : '') + '>' + esc(name) + (priced(inr) ? ' <span class="fine">≈ ' + about(inr) + '</span>' : '') + '</button>';
+const ideaChip = (name, kind) => { const p = priceOf(name); return '<button type="button" class="btn ghost sm" data-idea="' + esc(name) + '" data-price="' + (p || '') + '"' + (kind ? ' data-kind="' + kind + '"' : '') + '>' + esc(name) + (p ? ' <span class="fine">≈ ' + about(p) + '</span>' : '') + '</button>' };
 
 function drawGoals(){
   const c = $('#content'), sum = k => goals.reduce((a, g) => a + (g[k] || 0), 0), pay = payIn();
@@ -78,8 +88,8 @@ function drawGoals(){
       groups.map(([t, l]) => '<h3 class="gkind"><span aria-hidden="true">' + t.icon + '</span> ' + esc(t.name) + '</h3><div class="stack">' + l.map(card).join('') + '</div>').join('')
     : '<div class="empty"><b>No goals yet</b><br>Pick an idea below or add your own, and see how much to put aside each month.</div>';
   const mine = ideasForYou();
-  if (mine.length) h += '<div class="sect"><h2>Ideas for you</h2><p class="fine" style="margin-bottom:10px">' + (year && year.answers ? 'From your quiz. ' : '') + 'Tap one to start, then change the amount to your own.</p><div class="ideas">' + mine.map(i => ideaChip(i)).join('') + '</div></div>';
-  h += '<div class="sect"><h2>Dream bigger</h2><div class="gtypes">' + Object.entries(GOAL_TYPES).map(([k, t]) => '<div class="gtype"><b><span aria-hidden="true">' + t.icon + '</span> ' + esc(t.name) + '</b><span class="fine">' + esc(t.line) + '</span><div class="ideas">' + t.ideas.slice(0, 4).map(i => ideaChip(i, k)).join('') + '<button type="button" class="btn ghost sm" data-idea="" data-kind="' + k + '">' + (t.ideas.length ? 'Something else' : 'Add my own') + '</button></div></div>').join('') + '</div></div>';
+  if (mine.length) h += '<div class="sect"><h2>Ideas for you</h2><p class="fine" style="margin-bottom:10px">' + (year && year.answers ? 'From your quiz. ' : '') + 'Tap one to start. Prices are rough, in ' + esc(BC()) + ': change them to your own.</p><div class="ideas">' + mine.map(i => ideaChip(i)).join('') + '</div></div>';
+  h += '<div class="sect"><h2>Dream bigger</h2><div class="gtypes">' + Object.entries(GOAL_TYPES).map(([k, t]) => '<div class="gtype"><b><span aria-hidden="true">' + t.icon + '</span> ' + esc(t.name) + '</b><span class="fine">' + esc(t.line) + '</span><div class="ideas">' + t.ideas.slice(0, 4).map(i => ideaChip(ideaName(i), k)).join('') + '<button type="button" class="btn ghost sm" data-idea="" data-kind="' + k + '">' + (t.ideas.length ? 'Something else' : 'Add my own') + '</button></div></div>').join('') + '</div></div>';
   c.innerHTML = h;
   $('#gNew').onclick = () => openGoal({ name: '', target: null, due: '' });
   c.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => openGoal({ name: b.dataset.idea, target: +b.dataset.price || null, due: '', kind: b.dataset.kind || '' }));
@@ -126,7 +136,11 @@ function openMoney(g){
   openForm('Add money to ' + g.name,
     '<div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="gA" type="number" step="0.01" required value="' + (g.monthly > g.this_month ? (g.monthly - g.this_month).toFixed(2) : '') + '"></label><label class="f"><span>Date</span><input id="gW" type="date" required value="' + today() + '"></label></div><p class="fine">To take money out, type a minus sign before the amount.</p><div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button></div>' +
     (g.entries.length ? '<div class="sect"><h2>History</h2>' + g.entries.map(e => '<div class="row hist"><span>' + e.date + '</span><span class="num">' + (e.amount < 0 ? '−' : '') + money({}, Math.abs(e.amount)) + '</span><button type="button" class="link" data-e="' + e.id + '">Remove</button></div>').join('') + '</div>' : ''),
-    async () => { keepGoal(await api('/api/goals/' + g.id + '/entries', 'POST', { amount: +$('#gA').value, date: $('#gW').value })); return 'Saved.' });
+    async () => {
+      const d = await api('/api/goals/' + g.id + '/entries', 'POST', { amount: +$('#gA').value, date: $('#gW').value }); keepGoal(d);
+      if (g.saved < g.target && d.saved >= d.target) { setTimeout(() => confetti(), 250); return 'You reached ' + d.name + '!' }
+      return 'Saved.';
+    });
   document.querySelectorAll('[data-e]').forEach(b => b.onclick = async () => {
     try { const d = await api('/api/goals/' + g.id + '/entries/' + b.dataset.e, 'DELETE'); keepGoal(d); if (user) openMoney(d) } catch(e){ if (user) toast(e.message) }
   });

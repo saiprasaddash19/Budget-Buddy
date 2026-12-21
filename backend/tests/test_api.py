@@ -48,6 +48,7 @@ def outbox(monkeypatch):
     monkeypatch.setattr(mail, "send", lambda *message: sent.append(message))
     with Session(db.get_engine()) as s:
         s.execute(delete(db.Attempt))
+        s.execute(delete(db.RateLimit))
         s.commit()
     return sent
 
@@ -285,7 +286,7 @@ def test_daily_reminder_job(outbox, monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "s3cret")
     assert c.get("/api/cron/reminders", headers={"Authorization": "Bearer no"}).status_code == 401
     ok = {"Authorization": "Bearer s3cret"}
-    assert c.get("/api/cron/reminders", headers=ok).json() == {"sent": 0} and not outbox  # email isn't set up
+    assert c.get("/api/cron/reminders", headers=ok).json() == {"sent": 0, "rates": 0} and not outbox  # email isn't set up
     monkeypatch.setenv("SMTP_HOST", "mail.example.com")
     c.get("/api/cron/reminders", headers=ok)
     assert [m[0] for m in outbox if m[0] == email] == [email]

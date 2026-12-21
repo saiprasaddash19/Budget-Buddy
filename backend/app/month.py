@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, Db
-from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids
+from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids, today_for
 from .extract import CATEGORIES
 from .money import Totals, money, share
 from .receipts import Limit, Month, carried
@@ -162,7 +162,7 @@ def _owed(db: Session, user: User) -> list[dict]:
 
 
 def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
-    today = today or dt.date.today()
+    today = today or today_for(user)
     month, days = _back(today, 0), _days(_back(today, 0))
     totals = Totals(user)
 

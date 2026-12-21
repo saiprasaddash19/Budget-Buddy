@@ -6,8 +6,21 @@ from collections import defaultdict
 from .db import Receipt, User
 
 
-def money(currency: str, v) -> str:
-    return "no amount" if v is None else f"{currency}{float(v):,.2f}"
+DECIMALS = {"¥": 0}  # yen are written without cents; fmt() in app.js does the same
+
+
+def money(currency: str, v, decimals: int | None = None) -> str:
+    """An amount as people write it in that currency: ¥1,500, $1,234.50, and rupees in lakhs: ₹1,23,456.00."""
+    if v is None:
+        return "no amount"
+    d = DECIMALS.get(currency, 2) if decimals is None else decimals
+    text = f"{float(v):,.{d}f}"
+    if currency == "₹":
+        sign, (whole, _, cents) = ("-" if float(v) < 0 else ""), f"{abs(float(v)):.{d}f}".partition(".")
+        head, tail = whole[:-3], whole[-3:]
+        groups = [head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1]
+        text = sign + ",".join([*groups, tail]) + (f".{cents}" if cents else "")
+    return f"{currency}{text}"
 
 
 def share(r: Receipt) -> float | None:
@@ -20,7 +33,7 @@ class Totals:
     """Adds up amounts in the user's currency, keeping apart those with no exchange rate."""
 
     def __init__(self, user: User):
-        self.home, self.rates = user.currency, json.loads(user.rates) if user.rates else {}
+        self.home, self.rates = user.currency, user.rate_map
         self.total, self.other, self.count = 0.0, defaultdict(float), 0
 
     def add(self, currency: str, v) -> None:

@@ -5,14 +5,17 @@ Tables and any missing columns are created on first use.
 """
 
 import datetime as dt
+import json
+import logging
 import os
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from dotenv import load_dotenv
-from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text, true
+from sqlalchemy import Date, ForeignKey, LargeBinary, Numeric, String, Text, create_engine, event, false, inspect, select, text, true, update
 from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
@@ -47,12 +50,42 @@ class User(Base):
     email_reminders: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Totals, budgets, bills and goals are in this currency.
     currency: Mapped[str] = mapped_column(String(8), default="₹", server_default="₹")
-    rates: Mapped[str | None] = mapped_column(String(1000))  # JSON: what one unit of another currency is worth
+    # Exchange rates are in exchange_rates (read rate_map, change with set_rates). This column held them as JSON
+    # before; migrate() moves them and empties it. Kept, so an older version still starts.
+    old_rates: Mapped[str | None] = mapped_column("rates", String(1000))
+    timezone: Mapped[str | None] = mapped_column(String(64))  # the browser's, such as Asia/Kolkata; see today_for()
     # Id of the household's owner, also set on the owner. Empty when not sharing. See account.py.
     household_id: Mapped[int | None]
     # Whether going over a budget takes the difference off the next month. See carried() in receipts.py.
     carry_over: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # More emails (see reminders.py and summary.py), and what was sent already.
+    email_budgets: Mapped[bool] = mapped_column(default=False, server_default=false())
+    email_summary: Mapped[bool] = mapped_column(default=False, server_default=false())
+    summary_month: Mapped[str | None] = mapped_column(String(7))  # the last month whose summary was emailed
+    manual_mail: Mapped[str | None] = mapped_column(String(16))  # "date:count" of summaries asked for by hand
+    # Exchange rates fetched every day (rates.py), and the day they were last fetched.
+    auto_rates: Mapped[bool] = mapped_column(default=False, server_default=false())
+    rates_on: Mapped[str | None] = mapped_column(String(10))
     busy_until: Mapped[dt.datetime | None]  # set while Buddy is answering; see _Lock in assistant.py
+    rate_rows: Mapped[list["ExchangeRate"]] = relationship(cascade="all, delete-orphan", passive_deletes=True, order_by="ExchangeRate.currency")
+
+    @property
+    def rate_map(self) -> dict[str, float]:
+        """What one unit of each other currency is worth in the user's own."""
+        return {r.currency: r.rate for r in self.rate_rows}
+
+    def set_rates(self, rates: dict[str, float]) -> None:
+        """Replace the exchange rates, changing rows in place. The user's own currency never has one."""
+        rates = {c: float(v) for c, v in rates.items() if c != self.currency}
+        have = {r.currency: r for r in self.rate_rows}
+        for c, row in have.items():
+            if c not in rates:
+                self.rate_rows.remove(row)
+        for c, v in rates.items():
+            if c in have:
+                have[c].rate = v
+            else:
+                self.rate_rows.append(ExchangeRate(currency=c, rate=v))
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
 
 
@@ -101,7 +134,9 @@ class Receipt(Base):
     reviewed: Mapped[bool] = mapped_column(default=False)
     note: Mapped[str] = mapped_column(String(1000), default="", server_default="")
     items: Mapped[str | None] = mapped_column(Text)  # JSON list of lines
-    tags: Mapped[str] = mapped_column(String(400), default="", server_default="")  # comma-separated
+    # Tags are in receipt_tags; the tags property reads and writes them as "a,b". This column held them
+    # comma-separated before; migrate() moves them and empties it.
+    old_tags: Mapped[str] = mapped_column("tags", String(400), default="", server_default="")
     unsure: Mapped[str] = mapped_column(String(60), default="", server_default="")  # fields that were hard to read, comma-separated
     keep_until: Mapped[dt.date | None] = mapped_column(Date)  # end of the warranty or of the time to return it
     splits: Mapped[str | None] = mapped_column(Text)  # JSON list of what others owe: name, amount, paid
@@ -110,6 +145,60 @@ class Receipt(Base):
     # Deferred so listing receipts never pulls the photos.
     image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    tag_rows: Mapped[list["ReceiptTag"]] = relationship(order_by="ReceiptTag.position", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin")
+
+    @property
+    def tags(self) -> str:
+        return ",".join(t.tag for t in self.tag_rows)
+
+    @tags.setter
+    def tags(self, value: str) -> None:
+        """Rows are changed in place, so saving the same tags again never clashes with itself."""
+        names, rows = [t.strip() for t in (value or "").split(",") if t.strip()], self.tag_rows
+        for n, name in enumerate(names):
+            if n < len(rows):
+                rows[n].tag = name
+            else:
+                rows.append(ReceiptTag(position=n, tag=name))
+        del rows[len(names):]
+
+
+class ReceiptTag(Base):
+    """One tag of a receipt, in the order they were given."""
+
+    __tablename__ = "receipt_tags"
+    receipt_id: Mapped[int] = mapped_column(ForeignKey("receipts.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    tag: Mapped[str] = mapped_column(String(30), index=True)
+
+
+class ExchangeRate(Base):
+    """What one unit of another currency is worth in the user's own."""
+
+    __tablename__ = "exchange_rates"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    currency: Mapped[str] = mapped_column(String(8), primary_key=True)
+    rate: Mapped[float]
+
+
+class BudgetMail(Base):
+    """The highest alert (80 or 100) emailed for a budget in a month, so each is sent once. See reminders.py."""
+
+    __tablename__ = "budget_mails"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    budget: Mapped[str] = mapped_column(String(50), primary_key=True)  # such as "category:Food"
+    level: Mapped[int]
+
+
+class RateLimit(Base):
+    """Requests counted per visitor and time slot. See middleware.py."""
+
+    __tablename__ = "rate_limits"
+    bucket: Mapped[str] = mapped_column(String(120), primary_key=True)
+    slot: Mapped[int] = mapped_column(primary_key=True)
+    hits: Mapped[int]
+    until: Mapped[int] = mapped_column(index=True)  # when the slot ends, in seconds since 1970
 
 
 class Budget(Base):
@@ -299,12 +388,61 @@ def connect(url: str | URL) -> Engine:
     return create_engine(u, pool_size=3, max_overflow=7, pool_pre_ping=True, pool_recycle=280, connect_args=args)
 
 
+def migrate(engine: Engine) -> None:
+    """Move data from older versions into the tables that replaced their columns, and add indexes.
+    Safe to run again and again: moved data is emptied in the same transaction. A failure (say, two
+    servers starting at once) is logged and tried again at the next start, and never stops this one."""
+    try:
+        with Session(engine) as s:
+            # A server still on the older version may have written the old columns after the last move,
+            # for receipts and users that already have rows here: those are kept, the rest added after them.
+            old = s.execute(select(Receipt.id, Receipt.old_tags).where(Receipt.old_tags != "")).all()
+            if old:
+                have: dict[int, list[str]] = {}
+                for rid, tag in s.execute(select(ReceiptTag.receipt_id, ReceiptTag.tag).order_by(ReceiptTag.receipt_id, ReceiptTag.position)):
+                    have.setdefault(rid, []).append(tag)
+                for rid, tags in old:
+                    kept = have.get(rid, [])
+                    names = [t for t in dict.fromkeys(t.strip()[:30] for t in tags.split(",") if t.strip()) if t not in kept]
+                    s.add_all(ReceiptTag(receipt_id=rid, position=len(kept) + n, tag=t) for n, t in enumerate(names))
+                s.execute(update(Receipt).where(Receipt.old_tags != "").values(old_tags=""))
+            old = s.execute(select(User.id, User.currency, User.old_rates).where(User.old_rates.is_not(None))).all()
+            if old:
+                set_already = {(u, c) for u, c in s.execute(select(ExchangeRate.user_id, ExchangeRate.currency))}
+                for uid, home, raw in old:
+                    try:
+                        rates = json.loads(raw)
+                    except ValueError:
+                        rates = {}
+                    s.add_all(ExchangeRate(user_id=uid, currency=c, rate=float(v)) for c, v in (rates.items() if isinstance(rates, dict) else [])
+                              if isinstance(c, str) and 0 < len(c) <= 8 and c != home and (uid, c) not in set_already
+                              and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 1_000_000)
+                s.execute(update(User).where(User.old_rates.is_not(None)).values(old_rates=None))
+            # Every page asks for a user's receipts of a month.
+            s.execute(text("CREATE INDEX IF NOT EXISTS ix_receipts_user_date ON receipts (user_id, date)"))
+            s.commit()
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("Moving data to the new tables failed; trying again at the next start")
+
+
 def prepare(engine: Engine) -> None:
     """Create or update the tables."""
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
+    migrate(engine)
     if engine.dialect.name == "postgresql":
         lock_tables(engine)
+
+
+def today_for(user: "User | None") -> dt.date:
+    """Today where the user is. The server can be on another clock: Vercel's is UTC, so before 5:30 in
+    the morning in India it would still be yesterday, and on the 1st still last month."""
+    if user is not None and user.timezone:
+        try:
+            return dt.datetime.now(ZoneInfo(user.timezone)).date()
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # a zone this server's data doesn't have
+            pass
+    return dt.date.today()
 
 
 @lru_cache(maxsize=1)

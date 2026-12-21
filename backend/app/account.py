@@ -5,20 +5,21 @@ every member including the owner. Receipts and bills keep belonging to the perso
 who added them, and members see each other's. Budgets stay personal.
 """
 
-import json
 import secrets
 from datetime import timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Annotated
 
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Cookie, HTTPException, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from . import mail
+from . import mail, rates
 from .auth import COOKIE, PAIR_LIMIT, WINDOW_MINUTES, CurrentUser, Db, _count, _record, digest, hasher
 from .db import Invite, LoginSession, PasswordReset, User, shared_ids, utcnow
+from .hosting import ON_VERCEL
 from .receipts import Currency
 
 INVITE_DAYS = 7
@@ -26,14 +27,26 @@ INVITE_DAYS = 7
 router = APIRouter(prefix="/api")
 
 
+def _zone(v: str) -> str:
+    try:
+        ZoneInfo(v)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("not a time zone such as Asia/Kolkata") from None
+    return v
+
+
 class Settings(BaseModel):
     """Only the settings that are sent are changed."""
 
     email_reminders: bool | None = None
+    email_budgets: bool | None = None
+    email_summary: bool | None = None
     carry_over: bool | None = None
+    auto_rates: bool | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
     currency: Currency | None = None
     rates: dict[Currency, Annotated[float, Field(gt=0, le=1_000_000, allow_inf_nan=False)]] | None = Field(None, max_length=20)
+    timezone: Annotated[str, Field(max_length=64), AfterValidator(_zone)] | None = None
 
 
 class Password(BaseModel):
@@ -55,10 +68,17 @@ def _account(db: Session, user: User) -> dict:
         "email": user.email,
         "name": user.name,
         "email_reminders": user.email_reminders,
+        "email_budgets": user.email_budgets,
+        "email_summary": user.email_summary,
         "carry_over": user.carry_over,
         "currency": user.currency,
-        "rates": json.loads(user.rates) if user.rates else {},
+        "rates": user.rate_map,
+        "timezone": user.timezone,
+        "auto_rates": user.auto_rates,
+        "rates_on": user.rates_on,
+        "currencies": rates.known(),
         "mail_ready": mail.configured(),
+        "mail_help": "vercel" if ON_VERCEL else "local",  # where the email settings go
         "members": [{"id": u.id, "name": u.name, "email": u.email, "owner": u.id == user.household_id} for u in people],
     }
 
@@ -77,10 +97,31 @@ def get_account(user: CurrentUser, db: Db):
 @router.put("/account")
 def put_account(body: Settings, user: CurrentUser, db: Db):
     sent = body.model_dump(exclude_none=True)
-    if "rates" in sent:
-        sent["rates"] = json.dumps(sent["rates"], ensure_ascii=False)
+    new_currency = sent.get("currency", user.currency) != user.currency
+    given = sent.pop("rates", None)
     for k, v in sent.items():
         setattr(user, k, v)
+    if new_currency:  # rates into the old currency mean nothing in the new one
+        user.rates_on = None
+        user.set_rates(given or {})
+    elif given is not None:
+        user.set_rates(given)
+    # A new currency, or rates asked for every day: try to fetch them now. Typing them in still works when it fails.
+    if user.auto_rates and (new_currency or sent.get("auto_rates")):
+        try:
+            rates.update(db, user)
+        except rates.Unavailable:
+            pass
+    db.commit()
+    return _account(db, user)
+
+
+@router.post("/account/rates")
+def todays_rates(user: CurrentUser, db: Db):
+    try:
+        rates.update(db, user)
+    except rates.Unavailable as e:
+        raise HTTPException(502, str(e))
     db.commit()
     return _account(db, user)
 

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from . import persona
 from .auth import CurrentUser, Db
-from .db import Bill, Goal, GoalEntry, Income, Receipt, User, YearPlan, shared_ids
+from .db import Bill, Goal, GoalEntry, Income, Receipt, User, YearPlan, shared_ids, today_for
 from .goals import goal_out, guess
 from .money import Totals, share
 from .month import _back, _days
@@ -200,7 +200,7 @@ def afford(db: Session, user: User, a: Afford) -> dict:
 
 def year_out(db: Session, user: User, today: dt.date | None = None) -> dict:
     """The saved plan with what was really spent. answers is null before the quiz is done."""
-    today = today or dt.date.today()
+    today = today or today_for(user)
     row = db.get(YearPlan, user.id)
     incomes = _monthly_income(db, user)
     regular = round(sum(float(i.amount) for i in incomes), 2)
@@ -266,7 +266,7 @@ def year_out(db: Session, user: User, today: dt.date | None = None) -> dict:
 
 def save_quiz(db: Session, user: User, body: QuizIn, today: dt.date | None = None) -> dict:
     """Keep the answers and work out the next 12 months, replacing an older plan."""
-    today = today or dt.date.today()
+    today = today or today_for(user)
     incomes = _monthly_income(db, user)
     if body.income is not None and body.income != round(sum(float(i.amount) for i in incomes), 2):
         if len(incomes) > 1:

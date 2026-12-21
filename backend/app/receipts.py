@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, Db
-from .db import Budget, CategoryBudget, Receipt, User, shared_ids, utcnow
+from .db import Budget, CategoryBudget, Receipt, User, shared_ids, utcnow, today_for
 from .extract import CATEGORIES, MAX_AMOUNT, MAX_ITEMS, PAYMENTS, UNSURE, currency_symbol
 from .money import Totals, share
 
@@ -343,7 +343,7 @@ def carried(db: Session, user: User, today: dt.date | None = None) -> dict[str, 
     out = {"payment": {}, "category": {}}
     if not user.carry_over:
         return out
-    today = today or dt.date.today()
+    today = today or today_for(user)
     end = today.replace(day=1) - dt.timedelta(days=1)
     rows = db.scalars(select(Receipt).where(Receipt.user_id.in_(shared_ids(user)), Receipt.deleted_at.is_(None), Receipt.date.between(end.replace(day=1), end))).all()
     for table, key in ((Budget, "payment"), (CategoryBudget, "category")):
@@ -357,6 +357,24 @@ def carried(db: Session, user: User, today: dt.date | None = None) -> dict[str, 
             over = spent.total - float(b.monthly_limit)
             if over >= 0.01:
                 out[key][getattr(b, key)] = round(min(over, float(b.monthly_limit) * CARRY_MOST), 2)
+    return out
+
+
+def budget_use(db: Session, user: User, today: dt.date | None = None) -> list[dict]:
+    """Every budget this month: its limit less what last month took off, and what was spent (a Totals)."""
+    today = today or today_for(user)
+    start = today.replace(day=1)
+    end = (start + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    rows = db.scalars(select(Receipt).where(Receipt.user_id.in_(shared_ids(user)), Receipt.deleted_at.is_(None), Receipt.date.between(start, end))).all()
+    taken, out = carried(db, user, today), []
+    for table, key in ((Budget, "payment"), (CategoryBudget, "category")):
+        for b in db.scalars(select(table).where(table.user_id == user.id)):
+            name, spent = getattr(b, key), Totals(user)
+            for r in rows:
+                if getattr(r, key) == name:
+                    spent.add(r.currency, share(r))
+            off = taken[key].get(name, 0)
+            out.append({"kind": key, "name": name, "limit": round(float(b.monthly_limit) - off, 2), "taken_off": off, "spent": spent})
     return out
 
 
@@ -388,6 +406,6 @@ def put_budget(body: BudgetPlan, user: CurrentUser, db: Db):
         for name, limit in limits.items():
             a = alerted.get(name)
             db.add(table(user_id=user.id, monthly_limit=limit, alert_month=a.m if a else None, alert_level=a.l if a else None,
-                         since=since[name] if name in since else f"{dt.date.today():%Y-%m}", **{key: name}))
+                         since=since[name] if name in since else f"{today_for(user):%Y-%m}", **{key: name}))
     db.commit()
     return _plan(db, user)

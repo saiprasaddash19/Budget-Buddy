@@ -48,7 +48,7 @@ def public_url() -> str:
     return (os.getenv("PUBLIC_URL") or (f"https://{vercel}" if vercel else "http://localhost:8000")).rstrip("/")
 
 
-def send(to: str, subject: str, body: str) -> None:
+def send(to: str, subject: str, body: str, html: str | None = None) -> None:
     if not configured():
         log.warning("Email is not set up (run python -m scripts.setup_mail). Not sent to %s: %s\n%s", to, subject, body)
         return
@@ -56,6 +56,8 @@ def send(to: str, subject: str, body: str) -> None:
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = setting("MAIL_FROM") or formataddr(("Budget Buddy", user)), to, subject
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
     host, port, tls = _host(), int(setting("SMTP_PORT") or 587), ssl.create_default_context()
     with (smtplib.SMTP_SSL(host, port, timeout=15, context=tls) if port == 465 else smtplib.SMTP(host, port, timeout=15)) as s:
         if port != 465:
@@ -65,9 +67,9 @@ def send(to: str, subject: str, body: str) -> None:
         s.send_message(msg, to_addrs=[to])
 
 
-def try_send(to: str, subject: str, body: str) -> bool:
+def try_send(to: str, subject: str, body: str, html: str | None = None) -> bool:
     try:
-        send(to, subject, body)
+        send(*(to, subject, body) if html is None else (to, subject, body, html))
         return True
     except (OSError, smtplib.SMTPException, ValueError) as e:
         log.error("Could not send email to %s: %s", to, e)

@@ -21,7 +21,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import bills as bills_api, goals as goals_api, month as month_api, receipts as receipts_api, year as year_api
-from .db import Bill, Budget, CategoryBudget, Goal, Receipt, User, YearPlan, shared_ids, utcnow
+from .db import Bill, Budget, CategoryBudget, Goal, Receipt, ReceiptTag, User, YearPlan, shared_ids, today_for, utcnow
 from .extract import CATEGORIES, PAYMENTS
 from .money import Totals, money, share
 from .receipts import Amount, Category, Currency, Item, Limit, Month, Payment, ReceiptIn, Split, Unsure, check_splits, json_list, receipt_out
@@ -142,7 +142,7 @@ def _needs_review(r: Receipt) -> bool:
 def search(ctx: Context, a: Search):
     q = _mine(ctx, a.in_trash)
     if a.text:
-        q = q.where(or_(*(c.icontains(a.text, autoescape=True) for c in (Receipt.vendor, Receipt.note, Receipt.tags, Receipt.items))))
+        q = q.where(or_(*(c.icontains(a.text, autoescape=True) for c in (Receipt.vendor, Receipt.note, Receipt.items)), Receipt.tag_rows.any(ReceiptTag.tag.icontains(a.text, autoescape=True))))
     for value, column, test in (
         (a.date_from, Receipt.date, ge), (a.date_to, Receipt.date, le), (a.category, Receipt.category, eq),
         (a.payment, Receipt.payment, eq), (a.min_total, Receipt.total, ge), (a.max_total, Receipt.total, le),
@@ -203,24 +203,13 @@ def _bill(b: Bill, today: dt.date) -> dict:
 
 
 def overview(ctx: Context, _: Nothing):
-    today, me = dt.date.today(), ctx.user
-    start = today.replace(day=1)
-    end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
-    month = ctx.db.scalars(_mine(ctx).where(Receipt.date.between(start, end))).all()
-    budgets, taken = [], receipts_api.carried(ctx.db, me, today)
-    for table, key in ((Budget, "payment"), (CategoryBudget, "category")):
-        for b in ctx.db.scalars(select(table).where(table.user_id == me.id)):
-            t = Totals(me)
-            for r in month:
-                if getattr(r, key) == getattr(b, key):
-                    t.add(r.currency, share(r))
-            off = taken[key].get(getattr(b, key), 0)
-            limit = float(b.monthly_limit) - off
-            budgets.append({"kind": key, "name": getattr(b, key), "monthly_limit": limit, "taken_off_for_last_month": off, "spent": t.out(), "left": round(limit - t.total, 2)})
+    today, me = today_for(ctx.user), ctx.user
+    budgets = [{"kind": b["kind"], "name": b["name"], "monthly_limit": b["limit"], "taken_off_for_last_month": b["taken_off"],
+                "spent": b["spent"].out(), "left": round(b["limit"] - b["spent"].total, 2)} for b in receipts_api.budget_use(ctx.db, me, today)]
     bills = ctx.db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(me))).order_by(Bill.due_day)).all()
     goals = ctx.db.scalars(select(Goal).where(Goal.user_id == me.id).order_by(Goal.id)).all()
     return {
-        "today": today, "currency": me.currency, "exchange_rates": json.loads(me.rates) if me.rates else {},
+        "today": today, "currency": me.currency, "exchange_rates": me.rate_map,
         "bills": [_bill(b, today) for b in bills], "budgets": budgets,
         "goals": [{**(g := goals_api.goal_out(x)), "entries": g["entries"][:10]} for x in goals],
     }, None
@@ -406,7 +395,7 @@ class PayBill(Args):
 
 
 def pay_bill(ctx: Context, a: PayBill):
-    today = dt.date.today()
+    today = today_for(ctx.user)
     month = f"{today:%Y-%m}"
     b = bills_api._own(ctx.db, ctx.user, a.bill_id, lock=True)
     if b.paid_for == month:
@@ -462,7 +451,7 @@ def set_budget(ctx: Context, a: SetBudget):
     elif row:
         row.monthly_limit, row.alert_month, row.alert_level = a.monthly_limit, None, None
     else:
-        ctx.db.add(table(user_id=ctx.user.id, monthly_limit=a.monthly_limit, since=f"{dt.date.today():%Y-%m}", **{a.kind: a.name}))
+        ctx.db.add(table(user_id=ctx.user.id, monthly_limit=a.monthly_limit, since=f"{today_for(ctx.user):%Y-%m}", **{a.kind: a.name}))
     ctx.db.commit()
     done = f"Removed the {a.name} budget" if a.monthly_limit is None else f"Set the {a.name} budget to {money(ctx.user.currency, a.monthly_limit)} a month"
     return {"ok": True}, done
