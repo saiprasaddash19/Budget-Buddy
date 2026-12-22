@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, Db
-from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids, today_for
+from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Investment, Receipt, User, shared_ids, today_for
 from .extract import CATEGORIES
 from .money import Totals, money, share
 from .receipts import Limit, Month, carried
@@ -220,13 +220,18 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
     saved = max(0.0, sum(float(a) for a in db.scalars(
         select(GoalEntry.amount).join(Goal).where(Goal.user_id == user.id, GoalEntry.date.between(today.replace(day=1), until)))))
     spent, to_pay = totals.total, sum(due.values())
-    left = income - spent - to_pay - saved if income else None
+    invested = float(sum(db.scalars(select(Investment.amount).where(Investment.user_id == user.id, Investment.date.between(today.replace(day=1), until)))))
+    target = round(income * user.invest_percent / 100, 2)
+    set_aside = max(target, invested)  # the planned share is kept back before it is invested
+    left = income - spent - to_pay - saved - set_aside if income else None
     averages = {c: sum(per_month[m][c] for m in past) / len(past) for c in CATEGORIES} if past else {}
     return {
         "month": month, "today": today, "currency": user.currency, "days_left": after + 1,
         "incomes": [_income_out(i) for i in incomes], "income": round(income, 2),
         "spent": round(spent, 2), "not_included_no_exchange_rate": totals.left_out(),
         "bills_to_pay": round(to_pay, 2), "bills_without_amount": unknown, "put_into_goals": round(saved, 2),
+        "investing": {"percent": user.invest_percent, "target": target, "done": round(invested, 2),
+                      "to_go": round(max(0.0, target - invested), 2), "set_aside": round(set_aside, 2)},
         "left": None if left is None else round(left, 2), "left_per_day": None if left is None else round(max(0.0, left) / (after + 1), 2),
         "forecast": round(forecast(), 2),
         "budgets_at_risk": [{"category": c, "limit": round(v - taken.get(c, 0), 2), "taken_off": taken.get(c, 0), "spent": round(per_month[month][c], 2), "forecast": round(f, 2)}

@@ -84,7 +84,8 @@ async function start(u){
   initBud(); resetChat(); resetYear();
   $('#login').hidden = true; $('#app').hidden = false; $('#who').textContent = u.name; $('#who').title = 'Account and sharing'; $('#aPass').value = '';
   go('home');
-  if (!year.answers && !year.skipped) openQuiz();
+  // A tapped reminder goes straight to the form; the quiz can wait until next time.
+  if (!spendFromLink() && !year.answers && !year.skipped) openQuiz();
 }
 // Pick up changes made on other devices or by household members when this tab is opened again.
 const firstName = () => (acct.name || '').trim().split(/\s+/)[0] || 'there';
@@ -100,7 +101,7 @@ function signedOut(message){
   stopRem(); stopCam(); user = null; items = []; bills = []; goals = []; acct = { members: [] }; plan = year = null; resetChat();
   $('#app').hidden = true; $('#login').hidden = false; $('#aPass').value = ''; setMode('in'); say(message);
 }
-$('#out').onclick = async () => { try { await api('/api/logout', 'POST'); signedOut() } catch(e){ toast(e.message) } };
+$('#out').onclick = async () => { try { await forgetDevice(); await api('/api/logout', 'POST'); signedOut() } catch(e){ toast(e.message) } };
 
 /* ---------- receipts in the database ---------- */
 const fromApi = d => ({ id: d.id, img: d.image || '', date: d.date || '', vendor: d.vendor, total: d.total, tax: d.tax, cat: d.category, pay: d.payment, cur: d.currency, conf: d.confidence, reviewed: d.reviewed, note: d.note, tags: d.tags, items: d.items, unsure: d.unsure, pdf: d.pdf, by: d.user_id, keep: d.keep_until || '', splits: d.splits || [] });
@@ -558,20 +559,21 @@ function showHome(){
   const c = $('#content'), d = plan, name = new Date().toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), rev = items.filter(needsReview).length;
   const also = Object.entries(d.not_included_no_exchange_rate).map(([cur, v]) => money({ cur }, v)).join(' and ');
   const stat = (label, v, cls, more) => '<div class="stat' + (cls || '') + '"><small>' + label + '</small><div class="mono">' + money({}, v) + '</div>' + (more ? '<small>' + more + '</small>' : '') + '</div>';
-  const used = d.income ? Math.min(100, (d.spent + d.bills_to_pay + d.put_into_goals) / d.income * 100) : 0, over = d.left < 0;
+  const used = d.income ? Math.min(100, (d.spent + d.bills_to_pay + d.put_into_goals + d.investing.set_aside) / d.income * 100) : 0, over = d.left < 0;
   const seem = d.looks_like_bills.filter(x => !notBills().includes(x.name.toLowerCase()));
-  const heading = d.income ? d.forecast - d.income + d.put_into_goals : 0;
+  const heading = d.income ? d.forecast - d.income + d.put_into_goals + d.investing.set_aside : 0;
   const steps = firstSteps(d);
   const hour = new Date().getHours(), hi = hour < 5 || hour >= 22 ? 'Hello' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + steps + billStrip() +
     (rev ? '<div class="row"><span class="tag rev">' + rev + ' receipt' + (rev > 1 ? 's need' : ' needs') + ' review</span><button class="btn ghost sm" id="oRev">Check now</button></div>' : '') +
-    '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') +
+    '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') + (d.investing.set_aside ? stat('For investing', d.investing.set_aside) : '') +
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
     (d.income ? '<div class="btrack" role="progressbar" aria-label="Income used" aria-valuenow="' + Math.round(used) + '"><i style="width:' + used + '%' + (over ? ';background:var(--bad)' : used >= 80 ? ';background:var(--warn)' : '') + '"></i></div><p class="lead">' + (over ? 'Your spending and bills are ' + money({}, -d.left) + ' more than your income this month.' : 'You can spend about <b>' + about(d.left_per_day) + ' a day</b> and still pay every bill.') + '</p>'
       : steps ? '' : '<div class="bill"><div><b>How much money comes in each month?</b><span class="fine">Add your income to see what you have left after spending and bills.</span></div><span></span><div class="acts"><button class="btn sm" data-new>Add income</button></div></div>');
+  h += investStrip(d);
   h += yearStrip(d);
   if (d.spent || d.bills_to_pay) h += '<div class="sect"><h2>Where this month is heading</h2><p style="margin:0">If you go on like this, you will have spent about <b>' + about(d.forecast) + '</b> by the end of the month' +
-    (!d.income ? '.' : heading > 0 ? (d.put_into_goals ? '. Together with your savings, that is ' : '. That is ') + about(heading) + ' more than your income.' : ', which fits your income.') + '</p><p class="fine" style="margin-top:4px">' + (d.based_on_months.length ? 'An estimate from this month’s spending, earlier months and the bills still to come.' : 'A rough guess for now. It gets better once there are earlier months to compare with.') + '</p>' +
+    (!d.income ? '.' : heading > 0 ? (d.put_into_goals || d.investing.set_aside ? '. Together with your savings and investing, that is ' : '. That is ') + about(heading) + ' more than your income.' : ', which fits your income.') + '</p><p class="fine" style="margin-top:4px">' + (d.based_on_months.length ? 'An estimate from this month’s spending, earlier months and the bills still to come.' : 'A rough guess for now. It gets better once there are earlier months to compare with.') + '</p>' +
     (d.budgets_at_risk.length ? '<div class="stack" style="margin-top:12px">' + d.budgets_at_risk.map(x => { const now = x.spent > x.limit; return '<div class="bill"><div><b>' + esc(KINDS.cat.label(x.category)) + '</b><span class="fine">' + money({}, x.spent) + ' spent of ' + money({}, x.limit) + (now ? '' : ', heading for ' + about(x.forecast)) + '</span></div><span class="tag ' + (now ? 'dup' : 'rev') + '">' + (now ? 'Over budget' : 'May go over') + '</span></div>' }).join('') + '</div><button class="btn ghost sm" id="oBud" style="margin-top:10px">See budgets</button>' : '') + '</div>';
   if (d.stands_out.length) h += '<div class="sect"><h2>What stands out</h2><ul class="out">' + d.stands_out.map(x => '<li class="' + (x.kind === 'less' ? 'good' : '') + '">' + esc(x.text) + '</li>').join('') + '</ul></div>';
   if (d.owed_to_you.length) h += '<div class="sect"><h2>Owed to you</h2><p class="fine">From bills you split. It isn’t counted in your spending.</p><div class="stack" style="margin-top:10px">' + d.owed_to_you.map((p, n) => '<div class="bill"><div><b>' + esc(p.name) + '</b><span class="fine">For ' + esc([...new Set(p.for.map(x => x.vendor || 'a receipt'))].slice(0,3).join(', ')) + (p.for.length > 3 ? ' and more' : '') + '</span></div><span class="num">' + money({ cur: p.currency }, p.amount) + '</span><div class="acts"><button class="btn sm" data-back="' + n + '" aria-label="' + esc(p.name) + ' paid you back">Paid back</button></div></div>').join('') + '</div></div>';
@@ -580,6 +582,7 @@ function showHome(){
   if (d.incomes.length) h += '<div class="sect"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Income</h2><button class="btn ghost sm" data-new>Add income</button></div><div class="stack">' + d.incomes.map(i => '<div class="bill"><div><b>' + esc(i.name) + '</b><span class="fine">' + (i.month ? 'Only ' + i.month : 'Every month') + '</span></div><span class="num">' + money({}, i.amount) + '</span><div class="acts"><button class="btn ghost sm" data-in="' + i.id + '" aria-label="Edit ' + esc(i.name) + '">Edit</button></div></div>').join('') + '</div>' + (sharing() ? '<p class="fine" style="margin-top:8px">Only you see your income. Spending and bills are the whole household’s.</p>' : '') + '</div>';
   if (!items.length && !steps) h += '<div class="empty"><b>No receipts yet</b><br>Scan one with the camera, drop a photo, or hand a pile of bills to Buddy.</div>';
   c.innerHTML = h;
+  $('#vAdd').onclick = openInvest; $('#vShare').onclick = openShare; $('#vAll').onclick = investHistory;
   c.querySelectorAll('[data-new]').forEach(b => b.onclick = () => openIncome({ name: '', amount: null, month: null }));
   c.querySelectorAll('[data-in]').forEach(b => b.onclick = () => openIncome(d.incomes.find(i => i.id === +b.dataset.in)));
   c.querySelectorAll('[data-yes]').forEach(b => b.onclick = () => openBill(seem[b.dataset.yes]));
@@ -902,7 +905,9 @@ function drawAcc(){
     (matchMedia('(display-mode:standalone)').matches ? '' : '<div class="sect"><h2>Install as an app</h2><p class="fine">Put Budget Buddy on your home screen or desktop, in a window of its own. ' + (installer ? '' : 'In Chrome or Edge, choose Install from the browser’s menu. On an iPhone, tap Share, then Add to Home Screen.') + '</p>' + (installer ? '<button class="btn sm" id="pwa" style="margin-top:10px">Install</button>' : '') + '</div>') +
     '<div class="sect"><h2>Change password</h2><form id="wForm"><input type="email" autocomplete="username" value="' + esc(acct.email) + '" hidden><div class="two"><label class="f"><span>Current password</span><input id="wOld" type="password" required autocomplete="current-password"></label><label class="f"><span>New password (6+ characters)</span><input id="wNew" type="password" required minlength="6" maxlength="200" autocomplete="new-password"></label></div><button class="btn ghost sm">Change password</button><p class="fine" style="margin-top:8px">This signs you out on your other devices.</p></form></div>' +
     '<div class="sect"><h2>Download everything</h2><p class="fine">One ZIP file with a spreadsheet of your receipts, all photos, and your budgets, bills, goals and income. Keep it as your own backup.</p><a class="btn ghost sm" id="bZip" href="' + API_BASE + '/api/backup" download style="margin-top:10px">Download backup</a></div>' +
+    '<div class="sect" id="nudges"></div>' +
     '<div class="sect"><h2>Delete account</h2><p class="fine">Removes your account with all its receipts, photos, bills, budgets and goals. This cannot be undone.' + (me.owner && shared ? ' It also ends the household for everyone.' : '') + '</p><button class="btn danger sm" id="xAcc" style="margin-top:10px">Delete my account</button></div>';
+  drawNudges();
   // Each action answers with the new account state; sharing changes which receipts are visible.
   const act = async (path, method, body, done) => {
     // Sharing changes which receipts are visible; a currency or rates change every total.
