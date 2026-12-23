@@ -66,6 +66,9 @@ class User(Base):
     # Exchange rates fetched every day (rates.py), and the day they were last fetched.
     auto_rates: Mapped[bool] = mapped_column(default=False, server_default=false())
     rates_on: Mapped[str | None] = mapped_column(String(10))
+    invest_percent: Mapped[float] = mapped_column(default=0.0, server_default="0")  # share of income; see investments.py
+    nudge_email: Mapped[bool] = mapped_column(default=False, server_default=false())  # "add your spending" by email
+    nudged_at: Mapped[dt.datetime | None]  # the last such reminder; see nudges.py
     busy_until: Mapped[dt.datetime | None]  # set while Buddy is answering; see _Lock in assistant.py
     rate_rows: Mapped[list["ExchangeRate"]] = relationship(cascade="all, delete-orphan", passive_deletes=True, order_by="ExchangeRate.currency")
 
@@ -264,6 +267,38 @@ class GoalEntry(Base):
     goal_id: Mapped[int] = mapped_column(ForeignKey("goals.id", ondelete="CASCADE"), index=True)
     date: Mapped[dt.date] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class Investment(Base):
+    """Money the user says they invested."""
+
+    __tablename__ = "investments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    date: Mapped[dt.date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    kind: Mapped[str] = mapped_column(String(30), default="Other")
+    note: Mapped[str] = mapped_column(String(100), default="")
+
+
+class PushDevice(Base):
+    """A browser that asked for notifications. See nudges.py."""
+
+    __tablename__ = "push_devices"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # hash of the endpoint
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1000))
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+
+
+class AppKey(Base):
+    """Keys the server makes for itself, such as the one that signs notifications."""
+
+    __tablename__ = "app_keys"
+    name: Mapped[str] = mapped_column(String(30), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
 
 
 class Income(Base):

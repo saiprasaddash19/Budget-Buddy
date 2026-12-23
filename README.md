@@ -47,6 +47,12 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - Change your name or password, or delete your account
 - Batch script: turn a folder of receipt photos into a CSV
 
+### Investing, quick add and reminders
+
+- **Investment share:** choose a percent of your income to invest. It is kept out of your money left, and you record what you invest (SIP, stocks, FD, PPF, gold) with a history. It only keeps records and moves no money
+- **Add spend:** amount, what it was for and how you paid, without a receipt
+- **Reminders every 12 hours** to add your spending, as a phone or computer notification (even when the site is closed) and optionally by email. Turn them on under Account. On Vercel they need `CRON_SECRET` and arrive around 8:30 am and 9 pm India time; on your own computer at 9 am and 9 pm while the server runs. On an iPhone, add the site to the Home Screen first
+
 ## Project layout
 
 ```

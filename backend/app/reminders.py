@@ -17,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import mail, rates, summary
+from . import mail, nudges, rates, summary
 from .db import Bill, BudgetMail, User, get_engine
 from .money import money
 from .receipts import budget_use
@@ -136,6 +136,8 @@ def _loop(stop: threading.Event) -> None:
         try:
             with Session(get_engine()) as db:
                 daily(db, now.date())
+                if now.hour in nudges.LOCAL_HOURS:
+                    nudges.send_nudges(db)
         except Exception:  # keep the loop alive; the next round tries again
             log.exception("The daily jobs failed")
 
@@ -152,11 +154,26 @@ def start() -> threading.Event:
     return stop
 
 
-@router.get("/cron/reminders")
-def cron(authorization: Annotated[str, Header()] = ""):
-    """Vercel sends CRON_SECRET with its daily call. Without that setting nobody can use this."""
+def _check_secret(authorization: str) -> None:
+    """Vercel sends CRON_SECRET with its scheduled calls. Without that setting nobody can use them."""
     secret = os.getenv("CRON_SECRET", "")
     if not secret or not secrets.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "Not allowed.")
+
+
+@router.get("/cron/reminders")
+def cron(authorization: Annotated[str, Header()] = ""):
+    """The morning run: the daily jobs, and the first spending reminder of the day."""
+    _check_secret(authorization)
     with Session(get_engine()) as db:
-        return daily(db, dt.date.today())
+        out = daily(db, dt.date.today())
+        reminded = nudges.send_nudges(db)
+        return {**out, "nudges": reminded} if reminded else out
+
+
+@router.get("/cron/spend-reminder")
+def cron_evening(authorization: Annotated[str, Header()] = ""):
+    """The evening run, about 12 hours after the morning one."""
+    _check_secret(authorization)
+    with Session(get_engine()) as db:
+        return {"nudges": nudges.send_nudges(db)}
