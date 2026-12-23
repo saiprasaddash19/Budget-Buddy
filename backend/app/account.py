@@ -11,14 +11,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Annotated
 
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Cookie, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, HTTPException, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from . import mail, rates
-from .auth import COOKIE, PAIR_LIMIT, WINDOW_MINUTES, CurrentUser, Db, _count, _record, digest, hasher
-from .db import Invite, LoginSession, PasswordReset, User, shared_ids, utcnow
+from .auth import COOKIE, PAIR_LIMIT, WINDOW_MINUTES, CurrentUser, Db, EmailOnly, _count, _record, digest, hasher, send_link
+from .db import Invite, LoginSession, PasswordReset, User, shared_ids, today_for, utcnow
 from .hosting import ON_VERCEL
 from .receipts import Currency
 
@@ -41,6 +41,7 @@ class Settings(BaseModel):
     email_reminders: bool | None = None
     email_budgets: bool | None = None
     email_summary: bool | None = None
+    email_weekly: bool | None = None
     carry_over: bool | None = None
     auto_rates: bool | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
@@ -57,6 +58,10 @@ class NewPassword(Password):
     new: str = Field(min_length=6, max_length=200)
 
 
+class NewEmail(EmailOnly, Password):
+    pass
+
+
 class Join(BaseModel):
     code: str = Field(max_length=100)
 
@@ -70,6 +75,8 @@ def _account(db: Session, user: User) -> dict:
         "email_reminders": user.email_reminders,
         "email_budgets": user.email_budgets,
         "email_summary": user.email_summary,
+        "email_weekly": user.email_weekly,
+        "email_verified": user.email_verified,
         "carry_over": user.carry_over,
         "currency": user.currency,
         "rates": user.rate_map,
@@ -99,6 +106,9 @@ def put_account(body: Settings, user: CurrentUser, db: Db):
     sent = body.model_dump(exclude_none=True)
     new_currency = sent.get("currency", user.currency) != user.currency
     given = sent.pop("rates", None)
+    if sent.get("email_weekly") and not user.email_weekly:  # from next Monday, not a mail about the week before
+        today = today_for(user)
+        user.week_mail = f"{today - timedelta(days=today.weekday())}"
     for k, v in sent.items():
         setattr(user, k, v)
     if new_currency:  # rates into the old currency mean nothing in the new one
@@ -136,6 +146,35 @@ def _confirm(db: Session, user: User, password: str) -> None:
     except VerifyMismatchError:
         _record(db, who)
         raise HTTPException(403, "That is not your current password.")
+
+
+def _needs_mail() -> None:
+    if not mail.configured():
+        raise HTTPException(503, "Email isn't set up on this server yet, so no link can be sent.")
+
+
+@router.post("/account/confirm", status_code=202)
+def confirm_email(user: CurrentUser, db: Db, tasks: BackgroundTasks):
+    """Send the link that confirms the account's address again."""
+    _needs_mail()
+    address = user.email
+    if user.email_verified:
+        raise HTTPException(409, "Your address is confirmed already.")
+    send_link(db, user, address, tasks)
+    return {"sent_to": address}
+
+
+@router.post("/account/email", status_code=202)
+def change_email(body: NewEmail, user: CurrentUser, db: Db, tasks: BackgroundTasks):
+    """Send a link to a new address. The account keeps the old one until the link is opened."""
+    _needs_mail()
+    _confirm(db, user, body.password)
+    if body.email == user.email:
+        raise HTTPException(409, "That is your address already.")
+    if db.scalar(select(User.id).where(User.email == body.email)):
+        raise HTTPException(409, "Another account has that address.")
+    send_link(db, user, body.email, tasks)
+    return {"sent_to": body.email}
 
 
 @router.post("/account/password", status_code=204)

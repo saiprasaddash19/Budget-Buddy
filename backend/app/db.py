@@ -45,6 +45,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str] = mapped_column(String(255))
+    # Whether the link sent to the address was opened; reminders and summaries go only to confirmed ones.
+    # New accounts start without it. Accounts from before this was asked count as confirmed.
+    email_verified: Mapped[bool] = mapped_column(default=False, server_default=true())
     remind_when: Mapped[str] = mapped_column(String(10), default="new")
     remind_last: Mapped[str] = mapped_column(String(40), default="")
     email_reminders: Mapped[bool] = mapped_column(default=False, server_default=false())
@@ -62,11 +65,14 @@ class User(Base):
     email_budgets: Mapped[bool] = mapped_column(default=False, server_default=false())
     email_summary: Mapped[bool] = mapped_column(default=False, server_default=false())
     summary_month: Mapped[str | None] = mapped_column(String(7))  # the last month whose summary was emailed
+    email_weekly: Mapped[bool] = mapped_column(default=False, server_default=false())
+    week_mail: Mapped[str | None] = mapped_column(String(10))  # the Monday up to which weeks were emailed
     manual_mail: Mapped[str | None] = mapped_column(String(16))  # "date:count" of summaries asked for by hand
     # Exchange rates fetched every day (rates.py), and the day they were last fetched.
     auto_rates: Mapped[bool] = mapped_column(default=False, server_default=false())
     rates_on: Mapped[str | None] = mapped_column(String(10))
     invest_percent: Mapped[float] = mapped_column(default=0.0, server_default="0")  # share of income; see investments.py
+    no_spend_target: Mapped[int | None]  # days without spending aimed for each month; see streaks.py
     nudge_email: Mapped[bool] = mapped_column(default=False, server_default=false())  # "add your spending" by email
     nudged_at: Mapped[dt.datetime | None]  # the last such reminder; see nudges.py
     busy_until: Mapped[dt.datetime | None]  # set while Buddy is answering; see _Lock in assistant.py
@@ -103,6 +109,17 @@ class PasswordReset(Base):
     __tablename__ = "password_resets"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[dt.datetime]
+
+
+class EmailLink(Base):
+    """A link that confirms an address: the account's own, or the new one when it is being changed.
+    Not in password_resets, so that a link can never do the other one's job."""
+
+    __tablename__ = "email_links"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(255))
     expires_at: Mapped[dt.datetime]
 
 

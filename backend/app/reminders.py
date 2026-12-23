@@ -1,6 +1,6 @@
 """The daily jobs: emails about monthly bills (one when a bill is nearly due and one if it becomes
 overdue), about budgets reaching 80% and 100%, a summary of the month before on the first day of
-a month, and fresh exchange rates for those who asked for them.
+a month, last week every Monday, and fresh exchange rates for those who asked for them.
 
 A background thread runs them. On Vercel, where threads don't go on between requests, the daily
 job in vercel.json calls /api/cron/reminders instead."""
@@ -51,7 +51,7 @@ def send_due(db: Session, today: dt.date) -> int:
     for u in db.scalars(select(User).order_by(User.id)):
         households.setdefault(("shared", u.household_id) if u.household_id else ("own", u.id), []).append(u)
     for people in households.values():
-        readers = [u for u in people if u.email_reminders]
+        readers = [u for u in people if u.email_reminders and u.email_verified]
         if not readers:
             continue
         # Locked, so a second server process can't send the same reminder.
@@ -64,7 +64,8 @@ def send_due(db: Session, today: dt.date) -> int:
             subject = f"{due[0][0].name} is {due[0][2]}" if len(due) == 1 else f"{len(due)} bills need your attention"
             body = "\n".join([*lines, "", f"Open Budget Buddy: {mail.public_url()}",
                               "You can turn these emails off on the Account page."])
-            delivered = sum(mail.try_send(u.email, subject, body) for u in readers)
+            page = mail.page(subject, [x[2:] for x in lines], ("Open Budget Buddy", mail.public_url()), "You can turn these emails off on the Account page.")
+            delivered = sum(mail.try_send(u.email, subject, body, page) for u in readers)
             sent += delivered
             if delivered:
                 for b, mark, _ in due:
@@ -78,7 +79,7 @@ def send_budget_alerts(db: Session, today: dt.date) -> int:
     month, sent = f"{today:%Y-%m}", 0
     left_days = calendar.monthrange(today.year, today.month)[1] - today.day + 1
     db.execute(delete(BudgetMail).where(BudgetMail.month < month))  # only this month's are needed
-    for u in db.scalars(select(User).where(User.email_budgets).order_by(User.id).with_for_update()).all():
+    for u in db.scalars(select(User).where(User.email_budgets, User.email_verified).order_by(User.id).with_for_update()).all():
         done = {m.budget: m for m in db.scalars(select(BudgetMail).where(BudgetMail.user_id == u.id, BudgetMail.month == month))}
         news = []
         for b in budget_use(db, u, today):
@@ -91,7 +92,8 @@ def send_budget_alerts(db: Session, today: dt.date) -> int:
             continue
         subject = f"Your {news[0][0].split(':', 1)[1]} budget is {'used up' if news[0][1] == 100 else 'at 80%'}" if len(news) == 1 else f"{len(news)} budgets need a look"
         body = "\n".join([*(n[2] for n in news), "", f"Open Budget Buddy: {mail.public_url()}", "You can turn these emails off on the Account page."])
-        if mail.try_send(u.email, subject, body):
+        page = mail.page(subject, [n[2][2:] for n in news], ("Open Budget Buddy", mail.public_url()), "You can turn these emails off on the Account page.")
+        if mail.try_send(u.email, subject, body, page):
             sent += 1
             for key, level, _ in news:
                 if key in done:
@@ -105,7 +107,7 @@ def send_budget_alerts(db: Session, today: dt.date) -> int:
 def send_summaries(db: Session, today: dt.date) -> int:
     """On the first days of a month, the month before in a few lines, once."""
     month, sent = summary.previous(f"{today:%Y-%m}"), 0
-    for u in db.scalars(select(User).where(User.email_summary).order_by(User.id).with_for_update()).all():
+    for u in db.scalars(select(User).where(User.email_summary, User.email_verified).order_by(User.id).with_for_update()).all():
         if u.summary_month and u.summary_month >= month:
             continue
         # Nothing to say for a month without receipts, such as the one before the account was made.
@@ -118,12 +120,29 @@ def send_summaries(db: Session, today: dt.date) -> int:
     return sent
 
 
+def send_weekly(db: Session, today: dt.date) -> int:
+    """Last week in a few lines, once each week: on Monday, or the first day after it that works."""
+    monday, sent = today - dt.timedelta(days=today.weekday()), 0
+    for u in db.scalars(select(User).where(User.email_weekly, User.email_verified).order_by(User.id).with_for_update()).all():
+        if u.week_mail and u.week_mail >= f"{monday}":
+            continue
+        news = summary.week(db, u, monday)
+        if news:
+            if not summary.send(u, news):
+                continue  # tried again tomorrow
+            sent += 1
+        u.week_mail = f"{monday}"
+    db.commit()
+    return sent
+
+
 def daily(db: Session, today: dt.date) -> dict:
     """Everything the daily job does. Without email only the exchange rates are fetched."""
     out = {"sent": 0, "rates": rates.refresh_all(db, today)}
     if mail.configured():
         out["bills"], out["budgets"], out["summaries"] = send_due(db, today), send_budget_alerts(db, today), send_summaries(db, today)
-        out["sent"] = out["bills"] + out["budgets"] + out["summaries"]
+        out["weekly"] = send_weekly(db, today)
+        out["sent"] = out["bills"] + out["budgets"] + out["summaries"] + out["weekly"]
     return out
 
 

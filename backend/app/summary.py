@@ -4,8 +4,8 @@ Emailed at the start of each month to those who ask for it (see reminders.py), a
 Account page, where it can also be emailed straight away.
 """
 
+import calendar
 import datetime as dt
-import html
 from collections import defaultdict
 
 from fastapi import APIRouter, HTTPException
@@ -17,7 +17,7 @@ from . import mail
 from .auth import CurrentUser, Db
 from .db import Bill, Budget, CategoryBudget, Goal, GoalEntry, Income, Receipt, User, shared_ids, today_for
 from .money import Totals, money, share
-from .receipts import Month, carried
+from .receipts import Month, budget_use, carried
 
 MANUAL_PER_DAY = 3  # emails a user can ask for by hand each day
 router = APIRouter(prefix="/api/summary")
@@ -33,7 +33,10 @@ def previous(month: str) -> str:
 
 
 def receipts_in(db: Session, user: User, month: str) -> list[Receipt]:
-    start, end = bounds(month)
+    return receipts_between(db, user, *bounds(month))
+
+
+def receipts_between(db: Session, user: User, start: dt.date, end: dt.date) -> list[Receipt]:
     return db.scalars(select(Receipt).where(Receipt.user_id.in_(shared_ids(user)), Receipt.deleted_at.is_(None),
                                             Receipt.date.between(start, end))).all()
 
@@ -104,16 +107,46 @@ def build(db: Session, user: User, month: str, today: dt.date | None = None) -> 
     return {"month": month, "subject": subject, "lines": lines, "so_far": so_far}
 
 
+def week(db: Session, user: User, monday: dt.date) -> dict | None:
+    """The seven days before this Monday, and the bills of the seven after. None when there is nothing to say."""
+    start, end, cur = monday - dt.timedelta(days=7), monday - dt.timedelta(days=1), user.currency
+    rows = receipts_between(db, user, start, end)
+    total, last, by_cat = Totals(user), Totals(user), defaultdict(lambda: Totals(user))
+    for r in rows:
+        total.add(r.currency, share(r))
+        by_cat[r.category or "Other"].add(r.currency, share(r))
+    for r in receipts_between(db, user, start - dt.timedelta(days=7), end - dt.timedelta(days=7)):
+        last.add(r.currency, share(r))
+    due = []
+    for b in db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(user)))):
+        for day in (monday + dt.timedelta(days=n) for n in range(7)):  # may run into the next month
+            if day.day == min(b.due_day, calendar.monthrange(day.year, day.month)[1]) and b.paid_for != f"{day:%Y-%m}":
+                due.append((day, b))
+    if not rows and not due:
+        return None
+    lines = [f"You spent {money(cur, total.total)} from {start:%d %B} to {end:%d %B}, in {len(rows)} receipt{'' if len(rows) == 1 else 's'}."]
+    if last.total > 0:
+        diff = total.total - last.total
+        lines.append("The same as the week before." if abs(diff) < 0.01 else f"That is {money(cur, abs(diff))} {'more' if diff > 0 else 'less'} than the week before.")
+    top = sorted(((c, t.total) for c, t in by_cat.items() if t.total > 0), key=lambda x: -x[1])[:3]
+    if top:
+        lines.append("Where it went: " + ", ".join(f"{c} {money(cur, v)}" for c, v in top) + ".")
+    if total.other:
+        lines.append("Not counted, as there is no exchange rate: " + ", ".join(money(c, v) for c, v in total.left_out().items()) + ".")
+    tight = [f"{b['name']} {b['spent'].total / b['limit'] * 100:.0f}% used" for b in budget_use(db, user, monday) if b["limit"] > 0 and b["spent"].total >= b["limit"] * 0.8]
+    if tight:
+        lines.append("Budgets to watch this month: " + ", ".join(tight) + ".")
+    if due:
+        due.sort(key=lambda x: x[0])
+        lines.append("Bills this week: " + ", ".join(f"{b.name} on {day:%A}" + ("" if b.amount is None else f" ({money(cur, float(b.amount))})") for day, b in due) + ".")
+    return {"subject": f"Your week: {money(cur, total.total)} spent", "lines": lines}
+
+
 def as_email(s: dict) -> tuple[str, str]:
-    """Text and HTML versions. Everything from the user or a receipt is escaped in the HTML."""
+    """Text and HTML versions."""
     link, off = mail.public_url(), "You can turn these emails off on the Account page."
     text = "\n".join([*s["lines"], "", f"Open Budget Buddy: {link}", off])
-    items = "".join(f'<li style="margin:0 0 8px">{html.escape(x)}</li>' for x in s["lines"])
-    page = (f'<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:24px;color:#14201e">'
-            f'<h1 style="font-size:20px;margin:0 0 16px">{html.escape(s["subject"])}</h1><ul style="padding-left:20px;line-height:1.5">{items}</ul>'
-            f'<p><a href="{html.escape(link)}" style="display:inline-block;background:#2b3fd0;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Open Budget Buddy</a></p>'
-            f'<p style="font-size:12px;color:#4c5a56">{off}</p></div>')
-    return text, page
+    return text, mail.page(s["subject"], s["lines"], ("Open Budget Buddy", link), off)
 
 
 def send(user: User, s: dict) -> bool:
@@ -134,6 +167,8 @@ def email_summary(user: CurrentUser, db: Db):
     """This month so far, to the user's own address. A few a day, so it can't be used to flood an inbox."""
     if not mail.configured():
         raise HTTPException(503, "Email isn't set up on this server yet, so nothing can be sent.")
+    if not user.email_verified:
+        raise HTTPException(403, "Confirm your email address first. The account page can send you the link.")
     today = today_for(user)
     day, _, n = (user.manual_mail or "").partition(":")
     n = int(n) if day == f"{today}" and n.isdigit() else 0  # anything else in the column counts as none

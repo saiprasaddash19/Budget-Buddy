@@ -53,6 +53,15 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - **Add spend:** amount, what it was for and how you paid, without a receipt
 - **Reminders every 12 hours** to add your spending, as a phone or computer notification (even when the site is closed) and optionally by email. Turn them on under Account. On Vercel they need `CRON_SECRET` and arrive around 8:30 am and 9 pm India time; on your own computer at 9 am and 9 pm while the server runs. On an iPhone, add the site to the Home Screen first
 
+### Confirmed addresses, no-spend days and search
+
+- **Confirm your email:** new accounts get a link by email. Reminders and summaries only go to confirmed addresses (accounts from before this count as confirmed). The account page can send the link again, or change the address: the new one takes over once its link is opened while signed in
+- **Weekly email:** last week's spending, budgets to watch and the bills of the coming week, every Monday
+- **No-spend days:** your current and best run, the last four weeks at a glance, a target for the month and badges. Monthly bills don't end a run
+- **Search (Ctrl+K):** find any page, action or receipt, or type a line such as `chai 20 upi yesterday` to add a spend
+- **Buttons that answer:** they spin while working, then show a tick, or shake when something failed. The floating button changes with the page, for example to pay an overdue bill
+- **Bills in your calendar:** download the due dates for the calendar on your phone or computer, with an alert the day before
+
 ## Project layout
 
 ```
@@ -66,6 +75,7 @@ bill-to-receipt-organizer/
 │   │   ├── account.py    Account settings and shared households
 │   │   ├── mail.py       Sends email over SMTP
 │   │   ├── reminders.py  The daily job: emails about bills and budgets, summaries, rates
+│   │   ├── streaks.py    Days without spending, the target and badges
 │   │   ├── summary.py    The summary of a month, on the page and by email
 │   │   ├── rates.py      Today's exchange rates, from the European Central Bank
 │   │   ├── middleware.py Security headers, rate limits, request ids, size limit
@@ -220,7 +230,7 @@ The first row must hold column headings. Amount (or Total) is required, plus Dat
 
 ## Email (optional)
 
-Password reset, bill reminders, budget alerts and monthly summaries need a mail account to send from. With Gmail, turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, and run this in `backend/`:
+Password reset, confirming addresses, bill reminders, budget alerts and the weekly and monthly summaries need a mail account to send from. With Gmail, turn on 2-Step Verification, create an app password at https://myaccount.google.com/apppasswords, and run this in `backend/`:
 
 ```powershell
 .venv\Scripts\python -m scripts.setup_mail
@@ -253,7 +263,7 @@ Good to know:
 - The site on your own computer and the one online use the same database, so they show the same accounts and receipts.
 - Supabase's free plan holds 500 MB, which is mostly photos, and pauses a project that is hardly used for a week. It emails you first, and you can wake it up in its dashboard.
 - Don't load the sample data, because everyone can read the demo password.
-- Emails (password reset, bill reminders, budget alerts, monthly summaries) need `SMTP_USER` and `SMTP_PASSWORD` from `backend/.env` as environment variables too, then a redeploy. Until then the account page says email isn't set up, and reset links only appear in the logs on Vercel.
+- Emails (password reset, confirming addresses, bill reminders, budget alerts, weekly and monthly summaries) need `SMTP_USER` and `SMTP_PASSWORD` from `backend/.env` as environment variables too, then a redeploy. Until then the account page says email isn't set up, and reset links only appear in the logs on Vercel.
 - The daily job (bill reminders, budget alerts, summaries and exchange rates) runs at about 8:30 in the morning in India. Each person's days and months follow the time zone of their browser; `TIME_ZONE` is only used for people whose browser hasn't said yet.
 - If you close the page while Buddy is working, the rest of that answer may be lost.
 - Everyone shares your Gemini key and its free limit. A bill or message counts towards it no matter who sends it.

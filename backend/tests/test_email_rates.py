@@ -147,7 +147,7 @@ def test_the_daily_job(outbox, mail_on, monkeypatch, ecb):
     c.put("/api/account", json={"email_budgets": True, "email_summary": True})
     monkeypatch.setenv("CRON_SECRET", "s3cret")
     out = c.get("/api/cron/reminders", headers={"Authorization": "Bearer s3cret"}).json()
-    assert set(out) == {"sent", "rates", "bills", "budgets", "summaries"}
+    assert set(out) == {"sent", "rates", "bills", "budgets", "summaries", "weekly"}
 
 
 def test_signing_up_with_a_currency():

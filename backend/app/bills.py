@@ -1,15 +1,17 @@
 """Monthly bills with a due day. Paying one stores a receipt and links it to the bill."""
 
+import calendar
 import datetime as dt
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, Db
-from .db import Bill, User, shared_ids, today_for
+from .db import Bill, User, shared_ids, today_for, utcnow
+from .money import money
 from .receipts import Category, Limit, Month, Payment, ReceiptNew, _own as own_receipt, build_receipt, receipt_out
 
 router = APIRouter(prefix="/api/bills")
@@ -57,6 +59,39 @@ def _own(db: Session, user: User, bill_id: int, lock: bool = False) -> Bill:
 def list_bills(user: CurrentUser, db: Db):
     mine = select(Bill).where(Bill.user_id.in_(shared_ids(user))).order_by(Bill.due_day, Bill.id)
     return [_out(b) for b in db.scalars(mine)]
+
+
+def _fold(line: str) -> str:
+    """Calendar lines hold at most 75 bytes; longer ones go on after a line break and a space."""
+    out, size = "", 0
+    for ch in line:
+        n = len(ch.encode())
+        if size + n > 74:
+            out, size = out + "\r\n ", 1
+        out, size = out + ch, size + n
+    return out
+
+
+def as_calendar(rows: list[Bill], currency: str, today: dt.date) -> str:
+    """The bills as events that come back every month, with an alert the morning before."""
+    esc = lambda s: " ".join(s.split()).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")  # noqa: E731
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Budget Buddy//Bills//EN", "X-WR-CALNAME:Bills"]
+    for b in rows:
+        start = today.replace(day=min(b.due_day, calendar.monthrange(today.year, today.month)[1]))
+        # Day 31 means the last day in shorter months: the last one there is out of 28 to 31.
+        days = f"BYMONTHDAY={b.due_day}" if b.due_day <= 28 else f"BYMONTHDAY={','.join(map(str, range(28, b.due_day + 1)))};BYSETPOS=-1"
+        lines += ["BEGIN:VEVENT", f"UID:bill-{b.id}@budget-buddy", f"DTSTAMP:{utcnow():%Y%m%dT%H%M%SZ}", f"DTSTART;VALUE=DATE:{start:%Y%m%d}",
+                  f"RRULE:FREQ=MONTHLY;{days}", f"SUMMARY:{esc(b.name)} is due",
+                  "DESCRIPTION:" + esc("Amount varies" if b.amount is None else money(currency, float(b.amount))), "TRANSP:TRANSPARENT",
+                  "BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{esc(b.name)} is due tomorrow", "TRIGGER:-PT15H", "END:VALARM", "END:VEVENT"]
+    return "\r\n".join(map(_fold, [*lines, "END:VCALENDAR", ""]))
+
+
+@router.get("/calendar.ics")
+def bills_calendar(user: CurrentUser, db: Db):
+    rows = db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(user))).order_by(Bill.due_day, Bill.id)).all()
+    return Response(as_calendar(rows, user.currency, today_for(user)), media_type="text/calendar",
+                    headers={"Content-Disposition": 'attachment; filename="bills.ics"', "Cache-Control": "no-store"})
 
 
 @router.post("", status_code=201)

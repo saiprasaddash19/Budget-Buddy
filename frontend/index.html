@@ -64,8 +64,10 @@
       <article class="feat rv"><span class="fi" aria-hidden="true">🎯</span><h3>Goals and dreams</h3><p>A recliner sofa, a trip, money set aside or a business of your own: see what to put aside each month, with ideas to start from.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🚗</span><h3>Can I buy it?</h3><p>Enter a price and your salary to see when you can afford it, and how big a down payment you can save.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">📊</span><h3>Budgets that remember</h3><p>Limits per category and payment method, with alerts at 80% and 100%. Go over, and next month’s budget is lowered to make up for it.</p></article>
-      <article class="feat rv"><span class="fi" aria-hidden="true">🔔</span><h3>Bills and reminders</h3><p>Rent, power, phone: see what is due, get an email before it is, and mark it paid with its receipt.</p></article>
-      <article class="feat rv"><span class="fi" aria-hidden="true">✉️</span><h3>Emails that keep you on track</h3><p>An alert when a budget reaches 80% or 100%, and a summary of your month on the first day of the next.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">🔔</span><h3>Bills and reminders</h3><p>Rent, power, phone: see what is due, get an email before it is, add the dates to your phone’s calendar, and mark each paid with its receipt.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">✉️</span><h3>Emails that keep you on track</h3><p>An alert when a budget reaches 80% or 100%, a short look back every Monday, and a summary of your month on the first day of the next.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">🌱</span><h3>No-spend days</h3><p>See how many days in a row you kept your wallet closed, set a target for the month and collect badges.</p></article>
+      <article class="feat rv"><span class="fi" aria-hidden="true">⚡</span><h3>One line is enough</h3><p>Press Ctrl+K and type “chai 20 upi” to add a spend, or find any page or receipt.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🤝</span><h3>Split bills</h3><p>Note who owes you for a shared dinner. Only your share counts towards your budget.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">🏠</span><h3>Share with your household</h3><p>Invite your family to see the same receipts and bills, while budgets and goals stay your own.</p></article>
       <article class="feat rv"><span class="fi" aria-hidden="true">💱</span><h3>Rupees, dollars, euros, yen…</h3><p>Pick your currency, or any other. Bills from abroad are added up in yours at today’s exchange rates, and every idea and example is in it too.</p></article>
@@ -129,7 +131,8 @@
 <div id="app" hidden>
   <header class="bar">
     <div class="brand">Budget Buddy</div>
-    <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="year">Year</button><button data-view="goals">Goals</button></nav>
+    <nav class="nav"><button data-view="home" class="on">Home</button><button data-view="list">Receipts</button><button data-view="bills">Bills <span id="billN" class="count" hidden></span></button><button data-view="sum">Summary</button><button data-view="bud">Budgets</button><button data-view="year">Year</button><button data-view="goals">Goals</button><button id="find2">Search</button></nav>
+    <button class="btn ghost sm" id="find" data-ic="search" aria-label="Search pages, actions and receipts" title="Search (Ctrl+K)"><span>Search</span></button>
     <button class="btn ghost sm" data-view="acc" id="who"></button>
     <button class="btn ghost sm round" id="theme" data-theme-switch></button>
     <button class="btn ghost sm" id="out">Sign out</button>
@@ -138,11 +141,11 @@
     <aside class="panel">
       <div class="drop" id="drop"><b>Drop receipts here</b><span class="fine">Photos (JPG, PNG, WebP) or PDF bills, up to 3 MB</span></div>
       <div class="stack">
-        <button class="btn" id="bSpend">Add spend</button>
-        <button class="btn" id="bCam">Scan with camera</button>
-        <button class="btn ghost" id="bUp">Upload bills</button>
-        <button class="btn ghost" id="bMan">Add manually</button>
-        <button class="btn ghost" id="bCsv">Import a CSV file</button>
+        <button class="btn" id="bSpend" data-ic="plus">Add spend</button>
+        <button class="btn" id="bCam" data-ic="camera">Scan with camera</button>
+        <button class="btn ghost" id="bUp" data-ic="upload">Upload bills</button>
+        <button class="btn ghost" id="bMan" data-ic="pen">Add manually</button>
+        <button class="btn ghost" id="bCsv" data-ic="sheet">Import a CSV file</button>
       </div>
       <input type="file" id="fIn" accept="image/*,application/pdf" multiple hidden>
       <input type="file" id="fCsv" accept=".csv,text/csv" hidden>
@@ -151,7 +154,8 @@
     </aside>
     <section class="panel" id="content"></section>
   </main>
-  <button class="btn" id="chatBtn">Ask Buddy</button>
+  <button class="btn" id="quick" hidden></button>
+  <button class="btn" id="chatBtn" data-ic="chat">Ask Buddy</button>
   <section id="chat" aria-label="Buddy, the chatbot" hidden>
     <div class="chat-h"><b>Buddy</b><button class="btn ghost sm" id="cNew">New chat</button><button class="btn ghost sm" id="cX" aria-label="Close the chat">✕</button></div>
     <div id="cLog" role="log" tabindex="0" aria-label="Conversation"></div>
@@ -173,5 +177,6 @@
 <script src="js/year.js"></script>
 <script src="js/goals.js"></script>
 <script src="js/extras.js"></script>
+<script src="js/dynamic.js"></script>
 </body>
 </html>

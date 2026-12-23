@@ -8,6 +8,7 @@ Check your settings (from the backend/ folder):
     python -m app.mail you@example.com
 """
 
+import html as markup
 import logging
 import os
 import smtplib
@@ -65,6 +66,16 @@ def send(to: str, subject: str, body: str, html: str | None = None) -> None:
         if user:
             s.login(user, _password())
         s.send_message(msg, to_addrs=[to])
+
+
+def page(title: str, lines: list[str], button: tuple[str, str], foot: str) -> str:
+    """The HTML version of an email. Everything is escaped, because some of it comes from users and receipts."""
+    esc, (label, link) = markup.escape, button
+    items = "".join(f'<li style="margin:0 0 8px">{esc(x)}</li>' for x in lines)
+    return (f'<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:24px;color:#14201e">'
+            f'<h1 style="font-size:20px;margin:0 0 16px">{esc(title)}</h1><ul style="padding-left:20px;line-height:1.5">{items}</ul>'
+            f'<p><a href="{esc(link)}" style="display:inline-block;background:#2b3fd0;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">{esc(label)}</a></p>'
+            f'<p style="font-size:12px;color:#4c5a56">{esc(foot)}</p></div>')
 
 
 def try_send(to: str, subject: str, body: str, html: str | None = None) -> bool:

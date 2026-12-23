@@ -90,7 +90,7 @@ def message(added: int) -> str:
 def send_nudges(db: Session, now: dt.datetime | None = None) -> int:
     """Remind everyone who asked and wasn't reminded lately. Returns how many people were reached."""
     now, sent = now or utcnow(), 0
-    wants = select(User).where(User.nudge_email | User.id.in_(select(PushDevice.user_id))).order_by(User.id)
+    wants = select(User).where(User.nudge_email & User.email_verified | User.id.in_(select(PushDevice.user_id))).order_by(User.id)
     for user_id in [u.id for u in db.scalars(wants)]:
         u = db.scalar(select(User).where(User.id == user_id).with_for_update())  # so it isn't sent twice
         if u.nudged_at and now - u.nudged_at < APART:
@@ -99,7 +99,7 @@ def send_nudges(db: Session, now: dt.datetime | None = None) -> int:
         body = message(db.scalar(select(func.count()).select_from(Receipt).where(
             Receipt.user_id == u.id, Receipt.deleted_at.is_(None), Receipt.created_at >= now - dt.timedelta(hours=HOURS))))
         reached = [push(db, d, TITLE, body) for d in db.scalars(select(PushDevice).where(PushDevice.user_id == u.id)).all()]
-        if u.nudge_email and mail.configured():
+        if u.nudge_email and u.email_verified and mail.configured():
             reached.append(mail.try_send(u.email, TITLE, f"{body}\n\nAdd it here: {mail.public_url()}/?add=spend\n"
                                                         "You can turn these off on the Account page."))
         if any(reached):

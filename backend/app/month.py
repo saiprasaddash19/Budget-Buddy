@@ -22,6 +22,7 @@ from .db import Bill, CategoryBudget, Goal, GoalEntry, Income, Investment, Recei
 from .extract import CATEGORIES
 from .money import Totals, money, share
 from .receipts import Limit, Month, carried
+from . import streaks
 
 HISTORY = 3  # complete months that averages and suggestions are based on
 PRIOR_DAYS = 10  # how much past months count in the forecast, so one big day early on doesn't run away with it
@@ -236,6 +237,7 @@ def plan(db: Session, user: User, today: dt.date | None = None) -> dict:
         "forecast": round(forecast(), 2),
         "budgets_at_risk": [{"category": c, "limit": round(v - taken.get(c, 0), 2), "taken_off": taken.get(c, 0), "spent": round(per_month[month][c], 2), "forecast": round(f, 2)}
                             for c, v in limits.items() if (f := forecast(c)) > v - taken.get(c, 0)],
+        "no_spend_days": streaks.overview(db, user, today, lambda rid, vendor: any(b.receipt_id == rid or _same(vendor, b.name) for b in bills)),
         "looks_like_bills": _repeating(full, bills, today),
         "stands_out": _stands_out(rows, bills, past, today, totals.home),
         "owed_to_you": _owed(db, user),

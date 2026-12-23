@@ -10,11 +10,15 @@ let user = null, items = [], bills = [], goals = [], acct = { members: [] }, pla
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path, method = 'GET', body){
+  const end = method === 'GET' ? () => {} : working(); // the pressed button shows how it goes; see dynamic.js
+  try { const d = await ask(path, method, body); end(true); return d } catch(e){ end(false); throw e }
+}
+async function ask(path, method, body){
   let r;
   try { r = await fetch(API_BASE + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) }) }
   catch(e){ throw Object.assign(new Error('Could not reach the server. Is the backend running?'), { unreachable: true }) }
   if (r.status === 401 && user) signedOut('Your session ended. Please sign in again.');
-  if (!r.ok) throw new Error(await problem(r));
+  if (!r.ok) throw Object.assign(new Error(await problem(r)), { status: r.status });
   return r.status === 204 ? null : r.json();
 }
 async function problem(r){
@@ -54,6 +58,19 @@ $('#aAlt').onclick = () => { resetToken = ''; setMode(MODES[mode].to) };
 // A reset link looks like /#reset=TOKEN. Take the token and clear it from the address bar.
 let resetToken = (location.hash.match(/^#reset=(.+)/) || [])[1] || '';
 if (resetToken) history.replaceState(null, '', location.pathname);
+// So does a link that confirms an email address: /#verify=TOKEN.
+let confirmToken = (location.hash.match(/^#verify=(.+)/) || [])[1] || '';
+if (confirmToken) history.replaceState(null, '', location.pathname);
+async function confirmEmail(){
+  if (!confirmToken) return;
+  let said, good = false;
+  try {
+    const d = await api('/api/verify', 'POST', { token: confirmToken });
+    confirmToken = ''; good = true; said = d.changed ? 'Your address is now ' + d.email + '.' : 'Thank you. ' + d.email + ' is confirmed.';
+    if (user) { acct = await api('/api/account'); if ($('#modal').hidden) draw() }
+  } catch(e){ if (e.status !== 403 || user) confirmToken = ''; said = e.message } // 403: finished after signing in
+  if (user) toast(said, 7000); else say(said, good);
+}
 setMode(resetToken ? 'reset' : 'in');
 $('#authForm').onsubmit = async e => {
   e.preventDefault();
@@ -86,6 +103,7 @@ async function start(u){
   go('home');
   // A tapped reminder goes straight to the form; the quiz can wait until next time.
   if (!spendFromLink() && !year.answers && !year.skipped) openQuiz();
+  confirmEmail();
 }
 // Pick up changes made on other devices or by household members when this tab is opened again.
 const firstName = () => (acct.name || '').trim().split(/\s+/)[0] || 'there';
@@ -361,7 +379,7 @@ $('#bMan').onclick = () => {
 };
 
 /* ---------- views ---------- */
-function draw(){ billBadge(); ({ home: drawHome, list: drawList, bills: drawBills, sum: drawSum, bud: drawBud, goals: drawGoals, year: drawYear, acc: drawAcc, trash: drawTrash })[view]() }
+function draw(){ billBadge(); drawQuick(); ({ home: drawHome, list: drawList, bills: drawBills, sum: drawSum, bud: drawBud, goals: drawGoals, year: drawYear, acc: drawAcc, trash: drawTrash })[view]() }
 const NO_FILTER = { q:'', tag:'', by:'', month:'', day:'', cat:'', pay:'', st:'', sort:'added' };
 let flt = { ...NO_FILTER };
 const SORTS = {
@@ -564,14 +582,14 @@ function showHome(){
   const heading = d.income ? d.forecast - d.income + d.put_into_goals + d.investing.set_aside : 0;
   const steps = firstSteps(d);
   const hour = new Date().getHours(), hi = hour < 5 || hour >= 22 ? 'Hello' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + steps + billStrip() +
+  let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + confirmStrip() + steps + billStrip() +
     (rev ? '<div class="row"><span class="tag rev">' + rev + ' receipt' + (rev > 1 ? 's need' : ' needs') + ' review</span><button class="btn ghost sm" id="oRev">Check now</button></div>' : '') +
     '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') + (d.investing.set_aside ? stat('For investing', d.investing.set_aside) : '') +
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
     (d.income ? '<div class="btrack" role="progressbar" aria-label="Income used" aria-valuenow="' + Math.round(used) + '"><i style="width:' + used + '%' + (over ? ';background:var(--bad)' : used >= 80 ? ';background:var(--warn)' : '') + '"></i></div><p class="lead">' + (over ? 'Your spending and bills are ' + money({}, -d.left) + ' more than your income this month.' : 'You can spend about <b>' + about(d.left_per_day) + ' a day</b> and still pay every bill.') + '</p>'
       : steps ? '' : '<div class="bill"><div><b>How much money comes in each month?</b><span class="fine">Add your income to see what you have left after spending and bills.</span></div><span></span><div class="acts"><button class="btn sm" data-new>Add income</button></div></div>');
   h += investStrip(d);
-  h += yearStrip(d);
+  h += yearStrip(d) + quietStrip(d.no_spend_days);
   if (d.spent || d.bills_to_pay) h += '<div class="sect"><h2>Where this month is heading</h2><p style="margin:0">If you go on like this, you will have spent about <b>' + about(d.forecast) + '</b> by the end of the month' +
     (!d.income ? '.' : heading > 0 ? (d.put_into_goals || d.investing.set_aside ? '. Together with your savings and investing, that is ' : '. That is ') + about(heading) + ' more than your income.' : ', which fits your income.') + '</p><p class="fine" style="margin-top:4px">' + (d.based_on_months.length ? 'An estimate from this month’s spending, earlier months and the bills still to come.' : 'A rough guess for now. It gets better once there are earlier months to compare with.') + '</p>' +
     (d.budgets_at_risk.length ? '<div class="stack" style="margin-top:12px">' + d.budgets_at_risk.map(x => { const now = x.spent > x.limit; return '<div class="bill"><div><b>' + esc(KINDS.cat.label(x.category)) + '</b><span class="fine">' + money({}, x.spent) + ' spent of ' + money({}, x.limit) + (now ? '' : ', heading for ' + about(x.forecast)) + '</span></div><span class="tag ' + (now ? 'dup' : 'rev') + '">' + (now ? 'Over budget' : 'May go over') + '</span></div>' }).join('') + '</div><button class="btn ghost sm" id="oBud" style="margin-top:10px">See budgets</button>' : '') + '</div>';
@@ -582,6 +600,7 @@ function showHome(){
   if (d.incomes.length) h += '<div class="sect"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Income</h2><button class="btn ghost sm" data-new>Add income</button></div><div class="stack">' + d.incomes.map(i => '<div class="bill"><div><b>' + esc(i.name) + '</b><span class="fine">' + (i.month ? 'Only ' + i.month : 'Every month') + '</span></div><span class="num">' + money({}, i.amount) + '</span><div class="acts"><button class="btn ghost sm" data-in="' + i.id + '" aria-label="Edit ' + esc(i.name) + '">Edit</button></div></div>').join('') + '</div>' + (sharing() ? '<p class="fine" style="margin-top:8px">Only you see your income. Spending and bills are the whole household’s.</p>' : '') + '</div>';
   if (!items.length && !steps) h += '<div class="empty"><b>No receipts yet</b><br>Scan one with the camera, drop a photo, or hand a pile of bills to Buddy.</div>';
   c.innerHTML = h;
+  bindQuiet(d.no_spend_days); bindConfirm();
   $('#vAdd').onclick = openInvest; $('#vShare').onclick = openShare; $('#vAll').onclick = investHistory;
   c.querySelectorAll('[data-new]').forEach(b => b.onclick = () => openIncome({ name: '', amount: null, month: null }));
   c.querySelectorAll('[data-in]').forEach(b => b.onclick = () => openIncome(d.incomes.find(i => i.id === +b.dataset.in)));
@@ -630,7 +649,7 @@ function drawBills(){
   const c = $('#content'), cu = { cur: BC() }, l = bills.map(b => [b, billState(b)]).sort((a,b) => a[1].paid - b[1].paid || a[1].days - b[1].days);
   const sum = paid => l.filter(x => x[1].paid === paid).reduce((a,x) => a + (paid ? sumOf(items.filter(i => i.id === x[0].receipt_id)) : x[0].amount || 0), 0);
   const open = l.filter(x => !x[1].paid), vary = open.filter(x => x[0].amount == null).length;
-  c.innerHTML = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">Monthly bills</h2><button class="btn sm" id="bNew">Add a bill</button></div>' +
+  c.innerHTML = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">Monthly bills</h2><span class="acts-r">' + (l.length ? '<a class="btn ghost sm" href="' + API_BASE + '/api/bills/calendar.ics" download title="Due dates for the calendar on your phone or computer, with an alert the day before">Add to my calendar</a>' : '') + '<button class="btn sm" id="bNew">Add a bill</button></span></div>' +
     (l.length ? '<div class="stats"><div class="stat"><small>Still to pay' + (vary ? ', plus ' + vary + ' that var' + (vary > 1 ? 'y' : 'ies') : '') + '</small><div class="mono">' + money(cu, sum(false)) + '</div></div><div class="stat"><small>Paid this month</small><div class="mono">' + money(cu, sum(true)) + '</div></div><div class="stat"><small>Overdue</small><div>' + open.filter(x => x[1].days < 0).length + '</div></div></div><div class="stack">' +
       l.map(([b, s]) => '<div class="bill" data-id="' + b.id + '"><div><b>' + esc(b.name) + '</b><span class="fine">' + (b.amount == null ? 'Amount varies' : money(cu, b.amount)) + ', due on day ' + b.due_day + ', ' + esc(b.category) + '</span></div><span class="tag ' + s.cls + '">' + s.text + '</span><div class="acts">' + (s.paid ? (items.some(i => i.id === b.receipt_id) ? '<button class="btn ghost sm" data-do="view">See receipt</button>' : '') : '<button class="btn sm" data-do="pay">Record payment</button>') + '<button class="btn ghost sm" data-do="edit" aria-label="Edit ' + esc(b.name) + '">Edit</button></div></div>').join('') + '</div>'
       : '<div class="empty"><b>No monthly bills yet</b><br>Add rent, electricity or subscriptions to see what is due and when.</div>');
@@ -640,10 +659,11 @@ function drawBills(){
     el.querySelectorAll('[data-do]').forEach(x => x.onclick = () => ({
       edit: () => openBill(b),
       view: () => openItem(items.find(i => i.id === b.receipt_id)),
-      pay: () => openItem({ img:'', date: today(), vendor: b.name, total: b.amount, tax:null, cat: b.category, pay: b.payment, cur: BC(), conf:1, reviewed:true, bill: b.id })
+      pay: () => payForm(b)
     })[x.dataset.do]());
   });
 }
+const payForm = b => openItem({ img:'', date: today(), vendor: b.name, total: b.amount, tax:null, cat: b.category, pay: b.payment, cur: BC(), conf:1, reviewed:true, bill: b.id });
 function openBill(b){
   const m = $('#modal'); m.hidden = false;
   m.innerHTML = '<form class="sheet cam" role="dialog" aria-label="Monthly bill"><h2>' + (b.id ? 'Edit bill' : 'Add a monthly bill') + '</h2>' +
@@ -877,7 +897,7 @@ addEventListener('appinstalled', () => { installer = null });
 function drawAcc(){
   const c = $('#content'), me = acct.members.find(m => m.id === acct.id) || {}, shared = sharing();
   const rates = acct.rates || {}, foreign = [...new Set([...Object.keys(CURS), ...items.map(i => i.cur), ...Object.keys(rates)])].filter(x => x && x !== BC()), withRate = foreign.filter(x => rates[x] > 0);
-  c.innerHTML = '<h2>' + esc(acct.name) + '</h2><p class="fine">Signed in as ' + esc(acct.email) + '</p>' +
+  c.innerHTML = '<h2>' + esc(acct.name) + '</h2><p class="fine">Signed in as ' + esc(acct.email) + (acct.email_verified ? ' <span class="tag ok">Confirmed</span>' : ' <span class="tag rev">Not confirmed</span>') + '</p>' + (acct.mail_ready ? '<div class="row" style="margin:10px 0 0">' + (acct.email_verified ? '' : '<button type="button" class="btn sm" id="mConf">Send the confirmation link</button>') + '<button type="button" class="btn ghost sm" id="mNew">Change email address</button></div>' : '') +
     '<form class="row" id="nForm" style="margin-top:14px"><input id="nIn" class="short" required maxlength="100" autocomplete="name" aria-label="Your name" value="' + esc(acct.name) + '"><button class="btn ghost sm">Change name</button></form>' +
     '<div class="sect"><h2>Currency</h2><p class="fine">Totals, budgets, bills and goals are in your own currency, and so are the ideas and examples on the site. Bills in another currency are added up at the rates below.</p>' +
     '<div class="ideas curs" role="group" aria-label="Your currency" style="margin-top:12px">' + Object.entries(CURS).map(([x, k]) => '<button type="button" class="btn ghost sm" data-cur="' + esc(x) + '" aria-pressed="' + (x === BC()) + '"><b>' + esc(x) + '</b> ' + k.name + '</button>').join('') +
@@ -891,7 +911,8 @@ function drawAcc(){
       '<label class="check"><input type="checkbox" id="mOn"' + (acct.email_reminders ? ' checked' : '') + '>Remind me about monthly bills</label><p class="fine mailtip">3 days before a bill is due, and again if it becomes overdue.</p>' +
       '<label class="check"><input type="checkbox" id="mBud"' + (acct.email_budgets ? ' checked' : '') + '>Tell me when a budget reaches 80% or 100%</label><p class="fine mailtip">Once for each, every month, without the page having to be open.</p>' +
       '<label class="check"><input type="checkbox" id="mSum"' + (acct.email_summary ? ' checked' : '') + '>Send me a summary at the start of each month</label><p class="fine mailtip">What went out and came in, where it went, budgets and goals, in ' + esc(BC()) + '.</p>' +
-      '<p class="fine">They go to ' + esc(acct.email) + ' and are checked for every morning.</p>' +
+      '<label class="check"><input type="checkbox" id="mWeek"' + (acct.email_weekly ? ' checked' : '') + '>Send me last week in a few lines every Monday</label><p class="fine mailtip">What you spent, budgets to watch, and the bills of the coming week.</p>' +
+      '<p class="fine">They go to ' + esc(acct.email) + ' and are checked for every morning.' + (acct.email_verified ? '' : ' <b>Nothing is sent until you confirm this address.</b>') + '</p>' +
       '<div class="row" style="margin-top:12px"><button type="button" class="btn ghost sm" id="sSee">See this month’s summary</button>' + (acct.mail_ready ? '<button type="button" class="btn sm" id="sSend">Email it to me now</button>' : '') + '</div>' +
       (acct.mail_ready ? '' : '<div class="note" style="margin-top:12px"><b>Email isn’t set up on this ' + (acct.mail_help === 'vercel' ? 'site' : 'server') + ' yet</b>, so nothing is sent. ' + (acct.mail_help === 'vercel'
         ? 'To turn it on, the site’s owner adds SMTP_USER (a Gmail address) and SMTP_PASSWORD (an app password for that address) under Settings, Environment Variables of the Vercel project, and redeploys.'
@@ -918,6 +939,8 @@ function drawAcc(){
   flag('#mOn', 'email_reminders', 'Bill reminders are on.', 'Bill reminders are off.');
   flag('#mBud', 'email_budgets', 'Budget emails are on.', 'Budget emails are off.');
   flag('#mSum', 'email_summary', 'Monthly summaries are on.', 'Monthly summaries are off.');
+  flag('#mWeek', 'email_weekly', 'The weekly email starts next Monday.', 'The weekly email is off.');
+  bindConfirm(); if ($('#mNew')) $('#mNew').onclick = openNewEmail;
   $('#sSee').onclick = showSummary;
   if ($('#sSend')) $('#sSend').onclick = e => sendSummary(e.target);
   $('#nForm').onsubmit = async e => { e.preventDefault(); await act('/api/account', 'PUT', { name: $('#nIn').value }, 'Name changed.'); $('#who').textContent = acct.name };
@@ -1134,6 +1157,6 @@ for (let n = 0; n < 9; n++) {
 
 // Not signed in, or following a reset link: the form is already showing.
 addEventListener('DOMContentLoaded', () => { // once chat.js is there too
-  if (!resetToken) api('/api/me').then(start).catch(e => { if (e.unreachable) say(navigator.onLine ? e.message : 'You are offline. Connect to see your receipts.') });
+  if (!resetToken) api('/api/me').then(start).catch(e => { if (!user) confirmEmail(); if (e.unreachable) say(navigator.onLine ? e.message : 'You are offline. Connect to see your receipts.') });
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

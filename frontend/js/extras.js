@@ -1,20 +1,20 @@
 // Adding a spend by hand in a few seconds, the investment share, and the 12-hour spending reminders.
 
 /* ---------- quick add ---------- */
-function openSpend(){
+function openSpend(pre = {}){
   openForm('Add spend',
-    '<div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="qA" type="number" inputmode="decimal" min="0.01" step="0.01" required></label><label class="f"><span>Date</span><input id="qD" type="date" required value="' + today() + '"></label></div>' +
-    '<label class="f"><span>What was it for?</span><input id="qV" required maxlength="200" placeholder="Tea, auto fare, groceries"></label>' +
-    '<div class="two"><label class="f"><span>Category</span><select id="qC">' + opts(CATS.map(x => [x, x]), 'Food') + '</select></label><label class="f"><span>Paid by</span><select id="qP">' + opts(PAYS.map(x => [x, x || 'Not set']), 'UPI') + '</select></label></div>' +
+    '<div class="two"><label class="f"><span>Amount (' + esc(BC()) + ')</span><input id="qA" type="number" inputmode="decimal" min="0.01" step="0.01" required value="' + (pre.total ?? '') + '"></label><label class="f"><span>Date</span><input id="qD" type="date" required value="' + (pre.date || today()) + '"></label></div>' +
+    '<label class="f"><span>What was it for?</span><input id="qV" required maxlength="200" placeholder="Tea, auto fare, groceries" value="' + esc(pre.vendor || '') + '"></label>' +
+    '<div class="two"><label class="f"><span>Category</span><select id="qC">' + opts(CATS.map(x => [x, x]), pre.cat || 'Food') + '</select></label><label class="f"><span>Paid by</span><select id="qP">' + opts(PAYS.map(x => [x, x || 'Not set']), pre.pay || 'UPI') + '</select></label></div>' +
     '<div class="row" style="margin:14px 0 0"><button class="btn">Save</button><button type="button" class="btn ghost" data-x>Close</button></div>',
     async () => {
       items.unshift(await create({ img: '', date: $('#qD').value, vendor: $('#qV').value.trim(), total: +$('#qA').value, tax: null, cat: $('#qC').value, pay: $('#qP').value, cur: BC(), conf: 1, reviewed: true }));
       plan = await api('/api/month'); setTimeout(checkBudgets, 2500);
       return 'Spend saved.';
     });
-  $('#qA').focus();
+  $(pre.total ? '#modal .btn' : '#qA').focus();
 }
-$('#bSpend').onclick = openSpend;
+$('#bSpend').onclick = () => openSpend();
 // A tapped notification opens the form: in a new window by its address, in an open one by a message.
 function spendFromLink(){
   if (new URLSearchParams(location.search).get('add') !== 'spend') return false;

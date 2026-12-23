@@ -15,6 +15,7 @@ import tomllib
 import uuid
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 _sqlite = (Path(tempfile.mkdtemp()) / "test.db").as_posix()
 # Set before importing the app, so backend/.env can never point the tests at real data.
@@ -53,11 +54,16 @@ def outbox(monkeypatch):
     return sent
 
 
-def account(email=None):
+def account(email=None, confirmed=True):
     c = TestClient(main.app)
     email = email or f"{uuid.uuid4().hex}@example.com"
-    r = c.post("/api/signup", json={"email": email, "password": "secret1", "name": "Test"})
+    with mock.patch.object(auth, "send_link"):  # test_verify.py tests that email
+        r = c.post("/api/signup", json={"email": email, "password": "secret1", "name": "Test"})
     assert r.status_code == 201
+    if confirmed:
+        with Session(db.get_engine()) as s:
+            s.scalar(select(db.User).where(db.User.email == email)).email_verified = True
+            s.commit()
     return c, email
 
 
