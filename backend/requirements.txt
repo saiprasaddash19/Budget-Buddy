@@ -8,4 +8,5 @@ psycopg[binary]>=3.3.0
 argon2-cffi>=25.1.0
 tzdata>=2025.2
 pywebpush>=2.0
+fpdf2>=2.8
 mcp>=2.3.0

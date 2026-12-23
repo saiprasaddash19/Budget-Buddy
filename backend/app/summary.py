@@ -103,6 +103,8 @@ def build(db: Session, user: User, month: str, today: dt.date | None = None) -> 
         unpaid = [b for b in db.scalars(select(Bill).where(Bill.user_id.in_(shared_ids(user))).order_by(Bill.due_day)) if b.paid_for != month]
         if unpaid:
             lines.append("Still to pay this month: " + ", ".join(f"{b.name} (day {b.due_day})" for b in unpaid[:5]) + ".")
+    else:
+        lines.append("The detailed PDF report is on the Summary page.")
     subject = f"Your {name} in Budget Buddy: {money(cur, total.total)} spent"
     return {"month": month, "subject": subject, "lines": lines, "so_far": so_far}
 

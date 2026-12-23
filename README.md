@@ -53,6 +53,12 @@ Snap or upload a receipt or bill, and the AI (Google Gemini) reads the date, ven
 - **Add spend:** amount, what it was for and how you paid, without a receipt
 - **Reminders every 12 hours** to add your spending, as a phone or computer notification (even when the site is closed) and optionally by email. Turn them on under Account. On Vercel they need `CRON_SECRET` and arrive around 8:30 am and 9 pm India time; on your own computer at 9 am and 9 pm while the server runs. On an iPhone, add the site to the Home Screen first
 
+### PDF reports, a daily coin and recovery codes
+
+- **PDF reports:** on the Summary page, a detailed PDF of any month (key figures, day by day, categories, shops, items, budgets and every receipt) or of a whole year (month by month against your year plan, the months with the most and least spending, categories per month). In the first week of a month the home page offers last month's report, and in January last year's too. Letters the PDF font lacks, such as Hindi, show as question marks
+- **Daily coin:** collect coins once a day, more for each day in a row. They buy new colours for the site and have no money value
+- **Recovery code:** made on the account page, it sets a new password once, without any email
+
 ### Confirmed addresses, no-spend days and search
 
 - **Confirm your email:** new accounts get a link by email. Reminders and summaries only go to confirmed addresses (accounts from before this count as confirmed). The account page can send the link again, or change the address: the new one takes over once its link is opened while signed in
@@ -75,6 +81,8 @@ bill-to-receipt-organizer/
 │   │   ├── account.py    Account settings and shared households
 │   │   ├── mail.py       Sends email over SMTP
 │   │   ├── reminders.py  The daily job: emails about bills and budgets, summaries, rates
+│   │   ├── report.py     The PDF reports of a month and a year
+│   │   ├── coins.py      The daily coin and what it buys
 │   │   ├── streaks.py    Days without spending, the target and badges
 │   │   ├── summary.py    The summary of a month, on the page and by email
 │   │   ├── rates.py      Today's exchange rates, from the European Central Bank

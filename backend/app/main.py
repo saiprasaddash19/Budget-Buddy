@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from sqlalchemy.exc import InterfaceError, OperationalError  # noqa: E402
 
-from . import account, assistant, auth, backup, bills, gemini, goals, hosting, investments, mail, middleware, month, nudges, receipts, reminders, streaks, summary, year  # noqa: E402
+from . import account, assistant, auth, backup, bills, coins, gemini, goals, hosting, investments, mail, middleware, month, nudges, receipts, reminders, report, streaks, summary, year  # noqa: E402
 from .auth import WINDOW_MINUTES, CurrentUser, Db, _count, _record  # noqa: E402
 from .db import DatabaseNotConfigured, get_engine  # noqa: E402
 from .extract import ExtractionError, extract_receipt  # noqa: E402
@@ -65,6 +65,8 @@ app.include_router(goals.router)
 app.include_router(investments.router)
 app.include_router(nudges.router)
 app.include_router(streaks.router)
+app.include_router(coins.router)
+app.include_router(report.router)
 app.include_router(summary.router)
 app.include_router(month.router)
 app.include_router(year.router)

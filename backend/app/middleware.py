@@ -74,6 +74,7 @@ OWN_LIMITS = ("/api/login", "/api/signup", "/api/forgot", "/api/reset", "/api/lo
 RULES = [  # the first that covers a request counts it
     Rule("ai", frozenset({"POST"}), ("/api/extract", "/api/chat"), 30, 60),  # everyone shares one Gemini limit
     Rule("backup", frozenset({"GET"}), ("/api/backup",), 10, 3600),  # loads every photo
+    Rule("reports", frozenset({"GET"}), ("/api/report/",), 40, 600),  # drawing a PDF takes a while
     Rule("rates", frozenset({"POST"}), ("/api/account/rates",), 30, 3600),  # asks another site
     Rule("changes", WRITES, ("/api/",), 120, 60),
 ]

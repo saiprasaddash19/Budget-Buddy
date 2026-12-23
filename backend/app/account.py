@@ -17,7 +17,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from . import mail, rates
-from .auth import COOKIE, PAIR_LIMIT, WINDOW_MINUTES, CurrentUser, Db, EmailOnly, _count, _record, digest, hasher, send_link
+from .auth import COOKIE, PAIR_LIMIT, WINDOW_MINUTES, CurrentUser, Db, EmailOnly, _count, _record, digest, hasher, new_recovery_code, send_link
 from .db import Invite, LoginSession, PasswordReset, User, shared_ids, today_for, utcnow
 from .hosting import ON_VERCEL
 from .receipts import Currency
@@ -84,6 +84,7 @@ def _account(db: Session, user: User) -> dict:
         "auto_rates": user.auto_rates,
         "rates_on": user.rates_on,
         "currencies": rates.known(),
+        "has_recovery": bool(user.recovery_hash),
         "mail_ready": mail.configured(),
         "mail_help": "vercel" if ON_VERCEL else "local",  # where the email settings go
         "members": [{"id": u.id, "name": u.name, "email": u.email, "owner": u.id == user.household_id} for u in people],
@@ -146,6 +147,15 @@ def _confirm(db: Session, user: User, password: str) -> None:
     except VerifyMismatchError:
         _record(db, who)
         raise HTTPException(403, "That is not your current password.")
+
+
+@router.post("/account/recovery")
+def recovery_code(body: Password, user: CurrentUser, db: Db):
+    """A new recovery code, replacing the old one. Shown once; only its hash is kept."""
+    _confirm(db, user, body.password)
+    code, user.recovery_hash = new_recovery_code()
+    db.commit()
+    return {"code": code}
 
 
 def _needs_mail() -> None:

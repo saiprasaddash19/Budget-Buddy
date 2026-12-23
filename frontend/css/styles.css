@@ -439,3 +439,30 @@ body:has(#chat:not([hidden])) #quick,body:has(.picked) #quick{display:none}
 @media (min-width:821px){#toast{bottom:88px}}
 @media (max-width:480px){#find{display:none}#find2{display:block}aside .btn{font-size:.92rem;gap:6px}}
 @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),.btn:hover .ic{transform:none}.btn.failed,.btn.done::before,#quick.swap>*{animation:none}.btn.busy::before{animation-duration:3s}}
+
+/* colours bought with coins: only the panels' accent changes. Contrast is 4.5:1 or more, as for the usual one */
+:root[data-look="forest"],[data-look="forest"]{--stamp:#14693f;--stamp2:#0e4f2f}
+:root[data-theme="dark"][data-look="forest"],[data-theme="dark"] [data-look="forest"]{--stamp:#7fe0ae;--stamp2:#a5edc8}
+:root[data-look="ocean"],[data-look="ocean"]{--stamp:#05657f;--stamp2:#044d62}
+:root[data-theme="dark"][data-look="ocean"],[data-theme="dark"] [data-look="ocean"]{--stamp:#7cd6f2;--stamp2:#a6e5f8}
+:root[data-look="berry"],[data-look="berry"]{--stamp:#a81d5c;--stamp2:#84134a}
+:root[data-theme="dark"][data-look="berry"],[data-theme="dark"] [data-look="berry"]{--stamp:#ff9fc6;--stamp2:#ffbfd9}
+:root[data-look="sunset"],[data-look="sunset"]{--stamp:#a8400a;--stamp2:#833005}
+:root[data-theme="dark"][data-look="sunset"],[data-theme="dark"] [data-look="sunset"]{--stamp:#ffb077;--stamp2:#ffc99f}
+:root[data-look]{--tint:color-mix(in srgb,var(--stamp) 9%,transparent)}
+[data-look="usual"]{--stamp:#2b3fd0}[data-theme="dark"] [data-look="usual"]{--stamp:#a5b4ff}
+
+/* the daily coin */
+.purse{margin-bottom:18px;padding:16px;border-radius:var(--r2);background:var(--raised)}
+.have{display:inline-flex;align-items:center;gap:8px;font-size:1.1rem}
+.have .ic{color:var(--warn);width:1.5em;height:1.5em}
+.week{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.week li{display:grid;justify-items:center;gap:2px;padding:8px 2px;border-radius:12px;border:1.5px solid var(--line);background:var(--paper)}
+.week small{color:var(--mute);font-size:.74rem;white-space:nowrap}
+.week .got{background:var(--okbg);border-color:transparent;color:var(--ok)}
+.week .got small{color:inherit}
+.week .now{border:2px solid var(--stamp)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.lk{display:flex;align-items:center;gap:12px}
+.lk i{width:28px;height:28px;border-radius:50%;background:var(--stamp)}
+@media (max-width:480px){.week{gap:4px}.week li{padding:6px 0}.week small{font-size:.66rem}}

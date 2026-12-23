@@ -72,6 +72,13 @@ class User(Base):
     auto_rates: Mapped[bool] = mapped_column(default=False, server_default=false())
     rates_on: Mapped[str | None] = mapped_column(String(10))
     invest_percent: Mapped[float] = mapped_column(default=0.0, server_default="0")  # share of income; see investments.py
+    # The daily coin (coins.py): what is left to spend, the last day one was collected and how many days in a row.
+    coins: Mapped[int] = mapped_column(default=0, server_default="0")
+    coin_day: Mapped[str | None] = mapped_column(String(10))
+    coin_run: Mapped[int] = mapped_column(default=0, server_default="0")
+    looks: Mapped[str] = mapped_column(String(100), default="", server_default="")  # colours bought, comma-separated
+    look: Mapped[str] = mapped_column(String(20), default="", server_default="")  # the one in use
+    recovery_hash: Mapped[str | None] = mapped_column(String(64))  # a code that sets a new password without email
     no_spend_target: Mapped[int | None]  # days without spending aimed for each month; see streaks.py
     nudge_email: Mapped[bool] = mapped_column(default=False, server_default=false())  # "add your spending" by email
     nudged_at: Mapped[dt.datetime | None]  # the last such reminder; see nudges.py

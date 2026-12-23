@@ -57,6 +57,10 @@ class Token(BaseModel):
     token: str = Field(max_length=100)
 
 
+class Recover(Login):
+    code: str = Field(max_length=60)
+
+
 class Signup(Login):
     name: str = Field("", max_length=100)
     currency: Literal[tuple(KNOWN)] = "₹"  # chosen on the sign-up form; any other one can be set on the account page
@@ -64,6 +68,12 @@ class Signup(Login):
 
 def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_recovery_code() -> tuple[str, str]:
+    """(code, hash). 100 random bits, in letters and digits that are not mistaken for each other."""
+    code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(20))
+    return "-".join(code[n:n + 5] for n in range(0, 20, 5)), digest(code)
 
 
 def _count(db: Session, who: str) -> int:
@@ -253,11 +263,32 @@ def reset(body: NewPassword, db: Db, request: Request):
     if not row:
         raise HTTPException(400, "This reset link has expired or was already used. Ask for a new one.")
     user = db.get(User, row.user_id)
-    user.password_hash = hasher.hash(body.password)
     user.email_verified = True  # the link came by email
+    _set_password(db, user, body.password, request)
+
+
+def _set_password(db: Session, user: User, password: str, request: Request) -> None:
+    user.password_hash = hasher.hash(password)
     # Sign out everywhere, drop other reset links, and lift any lock on this address.
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
     db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
     ip = client_ip(request)
     db.execute(delete(Attempt).where(Attempt.who.in_([digest(f"login-email {user.email}"), digest(f"login {user.email} {ip}")])))
     db.commit()
+
+
+@router.post("/recover", status_code=204)
+def recover(body: Recover, db: Db, request: Request):
+    """Set a new password with the recovery code, for when email isn't set up or the address is lost.
+    The code works once. Guesses count like failed sign-ins, and a wrong address looks like a wrong code."""
+    ip = client_ip(request)
+    limits = {f"recover {body.email} {ip}": PAIR_LIMIT, f"recover-ip {ip}": IP_LIMIT, f"recover-email {body.email}": EMAIL_LIMIT}
+    if any(_count(db, who) >= limit for who, limit in limits.items()):
+        raise HTTPException(429, f"Too many attempts. Wait {WINDOW_MINUTES} minutes.")
+    code = "".join(ch for ch in body.code.upper() if ch.isalnum())
+    user = db.scalar(select(User).where(User.email == body.email).with_for_update())
+    if not user or not user.recovery_hash or not secrets.compare_digest(user.recovery_hash, digest(code)):
+        _record(db, *limits)
+        raise HTTPException(400, "That email and recovery code don't belong together.")
+    user.recovery_hash = None
+    _set_password(db, user, body.password, request)

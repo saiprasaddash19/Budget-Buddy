@@ -6,7 +6,7 @@ const $ = s => document.querySelector(s);
 const API_BASE = ''; // same origin as the FastAPI server; change if you host the frontend elsewhere
 const CATS = ['Food','Travel','Electricity','Internet & phone','Shopping','Health','Rent','Other'];
 const PAYS = ['','Cash','Card','UPI','Wallet','Other'];
-let user = null, items = [], bills = [], goals = [], acct = { members: [] }, plan = null, year = null, view = 'home', mode = 'in';
+let user = null, items = [], bills = [], goals = [], acct = { members: [] }, plan = null, year = null, coins = null, view = 'home', mode = 'in';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path, method = 'GET', body){
@@ -38,22 +38,25 @@ const MODES = {
   in: { go: 'Sign in', rows: ['email', 'pass'], alt: 'Forgot your password?', to: 'forgot' },
   up: { go: 'Create account', rows: ['name', 'cur', 'email', 'pass'] },
   forgot: { go: 'Send reset link', rows: ['email'], alt: 'Back to sign in', to: 'in' },
+  recover: { go: 'Save new password', rows: ['email', 'code', 'pass'], alt: 'Back to sign in', to: 'in' },
   reset: { go: 'Save new password', rows: ['pass'], alt: 'Back to sign in', to: 'in' }
 };
 function say(text, good){ $('#aMsg').textContent = text || ''; $('#aMsg').classList.toggle('good', !!good) }
 function setMode(m){
   mode = m;
-  document.querySelector('.tabs').hidden = m === 'forgot' || m === 'reset';
+  document.querySelector('.tabs').hidden = ['forgot', 'reset', 'recover'].includes(m);
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === m));
   // Hidden fields are disabled too, so the browser doesn't insist on filling them in.
-  ['name', 'cur', 'email', 'pass'].forEach(k => { const row = $('#' + k + 'Row'), off = !MODES[m].rows.includes(k); row.hidden = off; row.querySelector('input,select').disabled = off });
-  $('#passText').textContent = m === 'reset' ? 'New password (6+ characters)' : 'Password (6+ characters)';
+  ['name', 'cur', 'email', 'code', 'pass'].forEach(k => { const row = $('#' + k + 'Row'), off = !MODES[m].rows.includes(k); row.hidden = off; row.querySelector('input,select').disabled = off });
+  $('#passText').textContent = m === 'reset' || m === 'recover' ? 'New password (6+ characters)' : 'Password (6+ characters)';
   $('#aPass').autocomplete = m === 'in' ? 'current-password' : 'new-password';
   $('#aGo').textContent = MODES[m].go;
+  $('#aCode').hidden = !['in', 'forgot'].includes(m);
   $('#aAlt').hidden = !MODES[m].alt; $('#aAlt').textContent = MODES[m].alt || '';
   say('');
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setMode(b.dataset.tab));
+$('#aCode').onclick = () => { setMode('recover'); $($('#aEmail').value ? '#aRec' : '#aEmail').focus() };
 $('#aAlt').onclick = () => { resetToken = ''; setMode(MODES[mode].to) };
 // A reset link looks like /#reset=TOKEN. Take the token and clear it from the address bar.
 let resetToken = (location.hash.match(/^#reset=(.+)/) || [])[1] || '';
@@ -79,7 +82,11 @@ $('#authForm').onsubmit = async e => {
   try {
     if (mode === 'forgot') {
       const d = await api('/api/forgot', 'POST', { email });
-      say(d.mail_ready ? 'If that email has an account, a reset link is on its way. It works for 30 minutes.' : 'Email isn’t set up on this server, so the reset link was written to the server’s window instead.', d.mail_ready);
+      if (d.mail_ready) say('If that email has an account, a reset link is on its way. It works for 30 minutes.', true);
+      else { setMode('recover'); say('This site can’t send email yet. Use the recovery code from your account page, or ask the person who runs the site.') }
+    } else if (mode === 'recover') {
+      await api('/api/recover', 'POST', { email, code: $('#aRec').value, password });
+      $('#aRec').value = $('#aPass').value = ''; setMode('in'); say('Password changed. Sign in with the new one, then make a new recovery code on your account page.', true);
     } else if (mode === 'reset') {
       await api('/api/reset', 'POST', { token: resetToken, password });
       resetToken = ''; $('#aPass').value = ''; setMode('in'); say('Password changed. Sign in with the new one.', true);
@@ -89,8 +96,8 @@ $('#authForm').onsubmit = async e => {
 };
 async function load(){
   await budSave; // so a limit being saved isn't replaced by the old one
-  const [list, due, saving, a, limits, month, plan12] = await Promise.all(['receipts', 'bills', 'goals', 'account', 'budget', 'month', 'year'].map(x => api('/api/' + x)));
-  items = list.map(fromApi); bills = due; goals = saving; acct = a; bud = limits; plan = month; year = plan12;
+  const [list, due, saving, a, limits, month, plan12, purse] = await Promise.all(['receipts', 'bills', 'goals', 'account', 'budget', 'month', 'year', 'coins'].map(x => api('/api/' + x)));
+  items = list.map(fromApi); bills = due; goals = saving; acct = a; bud = limits; plan = month; year = plan12; coins = purse; wear();
   // The server's clock can be in another time zone, which would start days and months at the wrong hour.
   const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch(e){ return '' } })();
   if (zone && a.timezone !== zone) api('/api/account', 'PUT', { timezone: zone }).then(d => { acct.timezone = d.timezone }).catch(() => {});
@@ -116,7 +123,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && user && !busy) refresh(); // never redraw over something being typed
 });
 function signedOut(message){
-  stopRem(); stopCam(); user = null; items = []; bills = []; goals = []; acct = { members: [] }; plan = year = null; resetChat();
+  stopRem(); stopCam(); user = null; items = []; bills = []; goals = []; acct = { members: [] }; plan = year = coins = null; wear(); resetChat();
   $('#app').hidden = true; $('#login').hidden = false; $('#aPass').value = ''; setMode('in'); say(message);
 }
 $('#out').onclick = async () => { try { await forgetDevice(); await api('/api/logout', 'POST'); signedOut() } catch(e){ toast(e.message) } };
@@ -511,7 +518,7 @@ function drawSum(){
   const topItems = Object.values(things).filter(t => t[1] > 0).sort((a,b) => b[1] - a[1]).slice(0,8);
   const mt = {}; items.filter(i => i.date).forEach(i => { const k = i.date.slice(0,7); mt[k] = (mt[k] || 0) + sumOf([i]) });
   const [y, m] = sumMonth.split('-').map(Number), prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2,'0'), diff = tot - (mt[prev] || 0);
-  c.innerHTML = '<div class="row"><h2 style="margin:0">Month</h2><select id="mSel">' + months.map(m => '<option ' + (m === sumMonth ? 'selected' : '') + '>' + m + '</option>').join('') + '</select><button class="btn ghost sm" id="bPrint" style="margin-left:auto">Print report</button></div>' +
+  c.innerHTML = '<div class="row"><h2 style="margin:0">Month</h2><select id="mSel">' + months.map(m => '<option ' + (m === sumMonth ? 'selected' : '') + '>' + m + '</option>').join('') + '</select><span class="acts-r" style="margin-left:auto">' + pdfLink('month', sumMonth, 'Month PDF', 'sm', 'bPdf') + pdfLink('year', sumMonth.slice(0,4), sumMonth.slice(0,4) + ' PDF', 'ghost sm') + '<button class="btn ghost sm" id="bPrint">Print</button></span></div>' +
     '<div class="stats"><div class="stat"><small>Spent</small><div class="mono">' + money({}, tot) + '</div>' + (also ? '<small>' + also + '</small>' : '') + '</div><div class="stat"><small>Compared with ' + prev + '</small><div class="mono">' + (prev in mt ? (diff < 0 ? '−' : '+') + money({}, Math.abs(diff)) : '—') + '</div></div><div class="stat"><small>Tax</small><div class="mono">' + money({}, tax) + '</div></div><div class="stat"><small>Receipts</small><div>' + inM.length + '</div></div></div>' +
     calendar(y, m, inM) +
     '<div class="cols"><div><h2>By category</h2>' + bars(group(i => i.cat)) + '</div><div><h2>By payment method</h2>' + bars(group(i => i.pay || 'Not shown')) + '</div>' +
@@ -582,7 +589,7 @@ function showHome(){
   const heading = d.income ? d.forecast - d.income + d.put_into_goals + d.investing.set_aside : 0;
   const steps = firstSteps(d);
   const hour = new Date().getHours(), hi = hour < 5 || hour >= 22 ? 'Hello' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + confirmStrip() + steps + billStrip() +
+  let h = '<p class="greet">' + hi + ', ' + esc(firstName()) + '</p><div class="row" style="justify-content:space-between"><h2 style="margin:0">' + name + '</h2><span class="fine">' + (d.days_left > 1 ? d.days_left + ' days to go' : 'Last day of the month') + '</span></div>' + reportStrip() + coinStrip() + confirmStrip() + steps + billStrip() +
     (rev ? '<div class="row"><span class="tag rev">' + rev + ' receipt' + (rev > 1 ? 's need' : ' needs') + ' review</span><button class="btn ghost sm" id="oRev">Check now</button></div>' : '') +
     '<div class="stats">' + (d.income ? stat('Income', d.income) : '') + stat('Spent', d.spent, '', also && 'plus ' + also) + stat('Bills to pay', d.bills_to_pay, '', d.bills_without_amount && 'plus ' + d.bills_without_amount + ' that var' + (d.bills_without_amount > 1 ? 'y' : 'ies')) + (d.put_into_goals ? stat('Put into goals', d.put_into_goals) : '') + (d.investing.set_aside ? stat('For investing', d.investing.set_aside) : '') +
     (d.income ? stat(over ? 'Short by' : 'Money left', Math.abs(d.left), over ? ' bad' : ' good') : '') + '</div>' +
@@ -600,7 +607,7 @@ function showHome(){
   if (d.incomes.length) h += '<div class="sect"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Income</h2><button class="btn ghost sm" data-new>Add income</button></div><div class="stack">' + d.incomes.map(i => '<div class="bill"><div><b>' + esc(i.name) + '</b><span class="fine">' + (i.month ? 'Only ' + i.month : 'Every month') + '</span></div><span class="num">' + money({}, i.amount) + '</span><div class="acts"><button class="btn ghost sm" data-in="' + i.id + '" aria-label="Edit ' + esc(i.name) + '">Edit</button></div></div>').join('') + '</div>' + (sharing() ? '<p class="fine" style="margin-top:8px">Only you see your income. Spending and bills are the whole household’s.</p>' : '') + '</div>';
   if (!items.length && !steps) h += '<div class="empty"><b>No receipts yet</b><br>Scan one with the camera, drop a photo, or hand a pile of bills to Buddy.</div>';
   c.innerHTML = h;
-  bindQuiet(d.no_spend_days); bindConfirm();
+  bindReport(); bindCoins(); bindQuiet(d.no_spend_days); bindConfirm();
   $('#vAdd').onclick = openInvest; $('#vShare').onclick = openShare; $('#vAll').onclick = investHistory;
   c.querySelectorAll('[data-new]').forEach(b => b.onclick = () => openIncome({ name: '', amount: null, month: null }));
   c.querySelectorAll('[data-in]').forEach(b => b.onclick = () => openIncome(d.incomes.find(i => i.id === +b.dataset.in)));
@@ -925,6 +932,7 @@ function drawAcc(){
     (shared ? '' : '<form id="hJoin"><label class="f"><span>Have a code from someone else?</span><input id="hIn" required maxlength="100" autocomplete="off" placeholder="Paste it here"></label><button class="btn ghost">Join their household</button></form>') + '</div>' +
     (matchMedia('(display-mode:standalone)').matches ? '' : '<div class="sect"><h2>Install as an app</h2><p class="fine">Put Budget Buddy on your home screen or desktop, in a window of its own. ' + (installer ? '' : 'In Chrome or Edge, choose Install from the browser’s menu. On an iPhone, tap Share, then Add to Home Screen.') + '</p>' + (installer ? '<button class="btn sm" id="pwa" style="margin-top:10px">Install</button>' : '') + '</div>') +
     '<div class="sect"><h2>Change password</h2><form id="wForm"><input type="email" autocomplete="username" value="' + esc(acct.email) + '" hidden><div class="two"><label class="f"><span>Current password</span><input id="wOld" type="password" required autocomplete="current-password"></label><label class="f"><span>New password (6+ characters)</span><input id="wNew" type="password" required minlength="6" maxlength="200" autocomplete="new-password"></label></div><button class="btn ghost sm">Change password</button><p class="fine" style="margin-top:8px">This signs you out on your other devices.</p></form></div>' +
+    '<div class="sect"><h2>Recovery code</h2><p class="fine">Forgot your password? This code lets you choose a new one, even without email. Keep it somewhere safe, away from this device.</p><div class="row" style="margin:10px 0 0"><button class="btn ghost sm" id="rcNew">' + (acct.has_recovery ? 'Make a new code' : 'Get a recovery code') + '</button>' + (acct.has_recovery ? '<span class="tag ok">You have one</span>' : '') + '</div></div>' +
     '<div class="sect"><h2>Download everything</h2><p class="fine">One ZIP file with a spreadsheet of your receipts, all photos, and your budgets, bills, goals and income. Keep it as your own backup.</p><a class="btn ghost sm" id="bZip" href="' + API_BASE + '/api/backup" download style="margin-top:10px">Download backup</a></div>' +
     '<div class="sect" id="nudges"></div>' +
     '<div class="sect"><h2>Delete account</h2><p class="fine">Removes your account with all its receipts, photos, bills, budgets and goals. This cannot be undone.' + (me.owner && shared ? ' It also ends the household for everyone.' : '') + '</p><button class="btn danger sm" id="xAcc" style="margin-top:10px">Delete my account</button></div>';
@@ -964,6 +972,7 @@ function drawAcc(){
     e.preventDefault(); const f = e.target;
     try { await api('/api/account/password', 'POST', { password: $('#wOld').value, new: $('#wNew').value }); f.reset(); toast('Password changed.') } catch(err){ if (user) toast(err.message) }
   };
+  $('#rcNew').onclick = openRecovery;
   $('#xAcc').onclick = () => openForm('Delete your account', '<p class="fine">Everything in this account is removed for good. You may want to download a backup first.</p><label class="f"><span>Your password</span><input id="xP" type="password" required autocomplete="current-password"></label><div class="row" style="margin:14px 0 0"><button class="btn danger">Delete for good</button><button type="button" class="btn ghost" data-x>Cancel</button></div>',
     async () => { await api('/api/account/delete', 'POST', { password: $('#xP').value }); signedOut('Your account was deleted.') });
   if ($('#hInv')) $('#hInv').onclick = async () => {

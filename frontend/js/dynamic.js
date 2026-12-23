@@ -5,6 +5,7 @@
 const ICONS = {
   plus: 'M12 5v14M5 12h14', camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7', upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
   pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', sheet: 'M5 3h14v18H5zM5 9h14M5 15h14M12 9v12', search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L21 21',
+  coin: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v10M9 9.5h4.5a1.8 1.8 0 0 1 0 3.6H9.5', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', down: 'M12 4v11M7 11l5 5 5-5M4 20h16',
   chat: 'M4 5h16v11H10l-5 4v-4H4z', check: 'M5 12l5 5 9-10', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', star: 'M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z', print: 'M7 9V4h10v5M5 9h14v8H5zM8 14h8v6H8z'
 };
 const ic = n => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICONS[n] + '"/></svg>';
@@ -32,11 +33,12 @@ document.addEventListener('pointermove', e => {
 function nextStep(){
   const late = urgent().sort((a,b) => billState(a).days - billState(b).days)[0], rev = items.filter(needsReview).length;
   const pay = late && ['bill', 'Pay ' + late.name, () => payForm(late)], spend = ['plus', 'Add spend', () => openSpend()];
+  if (view === 'home' && !pay && coins && !coins.collected) return ['coin', 'Collect ' + coins.today + ' coins', collectCoins];
   return {
     home: () => pay || (rev ? ['check', 'Check ' + rev + ' receipt' + (rev > 1 ? 's' : ''), () => { flt = { ...NO_FILTER, st: 'rev' }; go('list') }] : spend),
     list: () => ['camera', 'Scan a bill', () => openCam(addFiles)],
     bills: () => pay || ['plus', 'Add a bill', () => openBill({ name: '', amount: null, category: 'Other', payment: '', due_day: 1 })],
-    sum: () => items.some(i => i.date) ? ['print', 'Print report', () => $('#bPrint').click()] : spend,
+    sum: () => items.some(i => i.date) ? ['print', 'Download PDF', () => $('#bPdf').click()] : spend,
     bud: () => ['star', 'Suggest budgets', suggestBudgets],
     year: () => year && !year.answers ? ['star', 'Take the quiz', () => openQuiz()] : spend,
     goals: () => ['star', 'Add a goal', () => openGoal({ name: '', target: null, due: '' })]
@@ -122,12 +124,68 @@ function bindQuiet(d){
 }
 
 /* ---------- confirming and changing the email address ---------- */
-const confirmStrip = () => acct.mail_ready && !acct.email_verified ? '<div class="note row" style="margin-bottom:16px"><span>Open the link we sent to <b>' + esc(acct.email) + '</b> to get reminders and summaries by email.</span><button class="btn ghost sm" id="mConf">Send it again</button></div>' : '';
+const confirmStrip = () => !acct.mail_ready && !acct.has_recovery ? '<div class="note row" style="margin-bottom:16px"><span>Get a recovery code, so you can choose a new password if you forget yours.</span><button class="btn ghost sm" id="rcGo">Get the code</button></div>' : acct.mail_ready && !acct.email_verified ? '<div class="note row" style="margin-bottom:16px"><span>Open the link we sent to <b>' + esc(acct.email) + '</b> to get reminders and summaries by email.</span><button class="btn ghost sm" id="mConf">Send it again</button></div>' : '';
 function bindConfirm(){
+  if ($('#rcGo')) $('#rcGo').onclick = openRecovery;
   const b = $('#mConf'); if (!b) return;
   b.onclick = async () => { b.disabled = true; try { toast('A link is on its way to ' + (await api('/api/account/confirm', 'POST')).sent_to + '.') } catch(e){ if (user) toast(e.message) } b.disabled = false };
 }
 function openNewEmail(){
   openForm('Change email address', '<label class="f"><span>New email address</span><input id="nE" type="email" required maxlength="255" autocomplete="email"></label><label class="f"><span>Your password</span><input id="nP" type="password" required autocomplete="current-password"></label><p class="fine">You get a link at the new address. Until you open it, everything stays with ' + esc(acct.email) + '.</p><div class="row" style="margin:14px 0 0"><button class="btn">Send the link</button><button type="button" class="btn ghost" data-x>Cancel</button></div>',
     async () => 'Open the link we sent to ' + (await api('/api/account/email', 'POST', { email: $('#nE').value, password: $('#nP').value })).sent_to + ' in this browser.');
+}
+
+/* ---------- PDF reports (report.py) ---------- */
+const pdfLink = (kind, v, label, cls, id) => '<a class="btn ' + (cls || '') + '"' + (id ? ' id="' + id + '"' : '') + ' href="' + API_BASE + '/api/report/' + kind + '?' + kind + '=' + v + '" download title="A detailed report as a PDF file">' + ic('down') + esc(label) + '</a>';
+// In the first week of a month, last month's report is offered on the home page, and in January last year's too.
+const reportKey = () => 'rs:report:' + user.email;
+function reportStrip(){
+  const d = new Date(), last = new Date(d.getFullYear(), d.getMonth() - 1, 1), m = last.getFullYear() + '-' + String(last.getMonth() + 1).padStart(2, '0');
+  try { if (localStorage.getItem(reportKey()) === m) return '' } catch(e){}
+  if (d.getDate() > 7 || !monthsOf().includes(m)) return '';
+  return '<div class="bill" style="margin-bottom:16px"><div><b>Your ' + esc(monthName(m, { month: 'long' })) + ' report is ready</b><span class="fine">Every receipt, category and budget of the month' + (d.getMonth() ? '.' : ', and the whole of ' + last.getFullYear() + ' month by month.') + '</span></div><span></span><div class="acts">' + pdfLink('month', m, 'Month PDF', 'sm') + (d.getMonth() ? '' : pdfLink('year', last.getFullYear(), 'Year PDF', 'sm')) + '<button class="btn ghost sm" id="rpHide" data-m="' + m + '">Hide</button></div></div>';
+}
+function bindReport(){ const b = $('#rpHide'); if (b) b.onclick = () => { try { localStorage.setItem(reportKey(), b.dataset.m) } catch(e){} showHome() } }
+
+/* ---------- the daily coin (coins.py) ---------- */
+const LOOK_NAMES = { forest: 'Forest', ocean: 'Ocean', berry: 'Berry', sunset: 'Sunset' };
+function wear(){ if (coins && coins.look) root.dataset.look = coins.look; else delete root.dataset.look }
+function coinStrip(){
+  if (!coins) return '';
+  const c = coins, n = k => k + ' day' + (k === 1 ? '' : 's');
+  return '<div class="purse"><div class="row" style="justify-content:space-between;margin-bottom:10px"><b class="have">' + ic('coin') + c.coins + ' coin' + (c.coins === 1 ? '' : 's') + '</b><span class="fine">' + (c.collected ? n(c.run) + ' in a row. Come back tomorrow for more.' : c.run ? n(c.run) + ' in a row so far. Collect today’s to keep going.' : 'Open Budget Buddy every day and get more each time.') + '</span></div>' +
+    '<ol class="week" aria-label="Coins for seven days in a row">' + c.week.map((v, i) => { const got = i < c.step || (i === c.step && c.collected); return '<li class="' + (got ? 'got' : i === c.step ? 'now' : '') + '"><small>Day ' + (i + 1) + '</small><b>' + (got ? ic('check') : v) + '</b>' + (got ? '<span class="sr">collected</span>' : '') + '</li>' }).join('') + '</ol>' +
+    '<div class="row" style="margin:12px 0 0">' + (c.collected ? '' : '<button class="btn sm" id="coGet">' + ic('coin') + 'Collect ' + c.today + ' coins</button>') + '<button class="btn ghost sm" id="coUse">Use coins</button></div></div>';
+}
+function bindCoins(){ if ($('#coGet')) $('#coGet').onclick = collectCoins; if ($('#coUse')) $('#coUse').onclick = openLooks }
+async function collectCoins(){
+  const b = $('#coGet'), at = b && b.getBoundingClientRect();
+  try {
+    const d = await api('/api/coins', 'POST'); if (!user) return; coins = d;
+    if (at && at.top > 0 && at.top < innerHeight) confetti(at.left + at.width / 2, at.top); else confetti();
+    toast('+' + d.got + ' coins! ' + (d.run > 1 ? d.run + ' days in a row.' : 'Come back tomorrow for more.'));
+  } catch(e){ if (!user) return; toast(e.message); try { coins = await api('/api/coins') } catch(x){} } // collected on another device
+  if (user && $('#modal').hidden) draw();
+}
+function openLooks(){
+  openForm('Use your coins', '<p class="fine">You have ' + coins.coins + ' coins. They buy new colours for your buttons and charts. Coins have no money value.</p><div class="stack" style="margin-top:12px">' +
+    [{ name: '', price: 0, owned: true }, ...coins.looks].map(l => { const on = coins.look === l.name, short = !l.owned && coins.coins < l.price; return '<div class="bill"><div class="lk"><i' + (l.name ? ' data-look="' + l.name + '"' : ' data-look="usual"') + '></i><b>' + (LOOK_NAMES[l.name] || 'Classic') + '</b></div><span class="fine">' + (l.owned ? '' : l.price + ' coins') + '</span><div class="acts">' + (on ? '<span class="tag ok">In use</span>' : '<button type="button" class="btn sm' + (l.owned ? ' ghost' : '') + '" data-pick="' + l.name + '"' + (short ? ' disabled title="Not enough coins yet"' : '') + '>' + (short ? ic('lock') : '') + (l.owned ? 'Use' : 'Buy') + '</button>') + '</div></div>' }).join('') +
+    '</div><div class="row" style="margin:14px 0 0"><button type="button" class="btn ghost" data-x>Close</button></div>', async () => '');
+  document.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => {
+    try { coins = await api('/api/coins/look', 'PUT', { look: b.dataset.pick }); if (!user) return; wear(); openLooks() } catch(e){ if (user) toast(e.message) }
+  });
+}
+
+/* ---------- a recovery code, for a forgotten password without email ---------- */
+function openRecovery(){
+  openForm('Recovery code', '<p class="fine">' + (acct.has_recovery ? 'The code you have now stops working.' : 'With this code you can choose a new password if you forget yours.') + '</p><label class="f"><span>Your password</span><input id="rcP" type="password" required autocomplete="current-password"></label><div class="row" style="margin:14px 0 0"><button class="btn">Show the code</button><button type="button" class="btn ghost" data-x>Cancel</button></div>', async () => {
+    const { code } = await api('/api/account/recovery', 'POST', { password: $('#rcP').value }); acct.has_recovery = true;
+    setTimeout(() => { if (user) showCode(code) }); return 'Your new code is ready.';
+  });
+}
+function showCode(code){
+  openForm('Your recovery code', '<p>Write it down or keep it in a password manager. It is shown only now, and works once.</p><input id="rcC" class="mono" readonly aria-label="Recovery code" value="' + esc(code) + '"><div class="row" style="margin:14px 0 0"><button type="button" class="btn" id="rcY">Copy</button><button type="button" class="btn ghost" data-x>I have saved it</button></div>', async () => '');
+  $('#modal').onclick = null; // a stray click must not lose it
+  $('#rcC').onfocus = e => e.target.select();
+  $('#rcY').onclick = async () => { try { await navigator.clipboard.writeText(code); toast('Copied.') } catch(e){ $('#rcC').select(); toast('Press Ctrl+C to copy it.') } };
 }
